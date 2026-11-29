@@ -83,9 +83,26 @@ Build `gr2-fex-import-smoke` from that root build and copy it and `libgr2port.so
 
 The Android debug app uses the Java sources from the pinned SDL submodule and the `SDL_main` in `libgr2port.so`. To package it, use Git, JDK 17, Android SDK Platform 36 and Build Tools 36.0.0. The packager applies the Android joystick lock patch to a temporary copy of SDL's Java sources. On the Thor, the renderer uses Turnip for the Vulkan instance and Android window surface.
 
+Build the bundled PS4 package extractor once per tool or NDK revision. These commands start from a fresh checkout in `out/`.
+
+```sh
+git clone https://github.com/xXJSONDeruloXx/ps4-pkg-tools out/ps4-pkg-tools
+git -C out/ps4-pkg-tools checkout --detach 45baedaa29b8da42b3c6fe912800d2fa4119834b
+git -C out/ps4-pkg-tools submodule update --init --depth 1 -- \
+    externals/cryptopp externals/cryptopp-cmake externals/zlib
+git -C out/ps4-pkg-tools apply ../../android/patches/ps4-pkg-tool.patch
+cmake -S out/ps4-pkg-tools -B out/android-pkg-tool -G Ninja \
+    -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-33 -DANDROID_STL=c++_static \
+    -DCMAKE_BUILD_TYPE=Release -DBUILD_PKG_QT_GUI=OFF \
+    -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+cmake --build out/android-pkg-tool --target ps4-pkg-tool
+```
+
 ```sh
 python android/scripts/package_game.py --sdk "$ANDROID_SDK_ROOT" --jdk "$JAVA_HOME" \
     --library out/android-game-configure/libgr2port.so \
+    --pkg-tool out/android-pkg-tool/ps4-pkg-tool \
     --turnip-driver /path/to/libvulkan_freedreno.so \
     --hooks-dir out/android-game-configure/adrenotools/src/hook \
     --output out/android-app/gr2port-debug.apk
@@ -93,7 +110,9 @@ python android/scripts/package_game.py --sdk "$ANDROID_SDK_ROOT" --jdk "$JAVA_HO
 
 For an APK that uses the system Vulkan driver, omit both `--turnip-driver` and `--hooks-dir`. Packaging checks that each native library is AArch64 and has 16 KiB-aligned ELF load segments, then verifies the signed APK and its ZIP alignment. Runtime checks on a 16 KiB device are still pending.
 
-Install the debug APK with `adb install --no-incremental -r PATH_TO_APK` and open **GR2port** once to create `/sdcard/Android/data/org.gr2port.android/files/game`. Place the extracted base and matching 1.11 update folders there side by side. For the local debug build, `python android/scripts/stage_game.py --serial DEVICE --title-id CUSAXXXXX --base BASE_DIR --update UPDATE_DIR` streams those folders through the app's own Android user and checks the copied file sizes. It requires a debuggable install and does not overwrite existing dump folders. On devices where `run-as` cannot access the app's external storage but ADB shell can, pass `--adb-shell`. Saves, logs, and caches stay in the app's internal `files/GR2port` directory. The APK contains no game files. The debug signing key and APK belong under ignored `out/`.
+Install the APK and open **GR2port**. On a new install, choose the base game FPKG and matching 1.11 update FPKG from your own dump, then press **Install game**. The app extracts the packages under its external files directory and shows **Play** after validation. Leave space for the extracted files alongside the source packages. File providers that cannot offer direct file access may require a temporary copy of the package being extracted. The importer supports repacked PS4 FPKGs. Official encrypted PlayStation packages are unsupported. The APK contains no game files. Keep the debug signing key and APK under ignored `out/`.
+
+For developer staging, open **GR2port** once to create `/sdcard/Android/data/org.gr2port.android/files/game`. `python android/scripts/stage_game.py --serial DEVICE --title-id CUSAXXXXX --base BASE_DIR --update UPDATE_DIR` copies extracted folders to that directory through the app's Android user and checks their file sizes. The script requires a debuggable install and preserves existing dump folders. Pass `--adb-shell` on devices where the ADB shell can access external app storage and `run-as` cannot. Saves, logs, and caches live in the app's internal `files/GR2port` directory.
 
 With `--adb-shell`, the script uses ADB's file sync service and verifies the files after the push completes. After a disconnected transfer, rerun the staging command with `--resume`. It checks the relative paths and file sizes of existing game directories and temporary staging copies, reuses complete copies, and leaves incomplete temporary copies in place. An existing destination that fails verification still stops the transfer. Verification checks file sizes, not hashes.
 
@@ -101,28 +120,27 @@ To test the renderer without a dump, run `adb shell run-as org.gr2port.android t
 
 ## Drive the AYN Thor from ADB
 
-On Android, open **Graphics Settings** from the title menu to change the preset, resolution, frame cap, shadows, level of detail, and the other graphics, display, and HUD options. Press the back button to save and return. Restart the app if the menu says a setting needs it.
+Open **Graphics Settings** in the Android launcher, select your settings, and press **Save** before pressing **Play**. The game reads those settings on startup. The in-game title and System menus also offer Graphics Settings. In those menus, press Back to save and restart when prompted.
 
 **Upscale Sharpening** adjusts the filter used when the SDR gameplay image is enlarged to fit the screen. Off uses the original bilinear filter. Use **Render Resolution** to choose the scene size.
 
-**Adaptive 720p** is an optional Render Resolution setting. It starts at 720p, falls to 544p when GPU frame time approaches the frame cap, and returns to 720p after sustained headroom. Restart the app to enable it. Switching scene size can cause a brief hitch.
+**Adaptive 720p** and **Adaptive 1080p** start at their full resolution, fall to 480p and 720p respectively when GPU frame time approaches the frame cap, and return to full resolution after sustained headroom. Restart the app to enable them. Switching scene size can cause a brief hitch.
 
-**Snapdragon GSR 2** is an optional Upscaler. At fixed 1080p it reconstructs the world from
-968×544 before the HUD is drawn. With Adaptive 720p it keeps the picture at 720p and reconstructs
-from whichever of the two tiers is active. Upscale Sharpening controls the reconstructed world.
+**Snapdragon GSR 2** reconstructs the world before the HUD is drawn. At fixed 1080p it reconstructs from
+968×544. The **720p (480p internal)** setting reconstructs from approximately 854×480. With an adaptive resolution it keeps the output at the selected resolution and reconstructs from whichever tier is active. Upscale Sharpening controls the reconstructed world.
 
 **Frame Generation** offers an experimental 2× mode for a 30 FPS cap and a 60 Hz SDR display.
 It interpolates gameplay using camera motion and retains the current HUD. It skips UI-only frames,
 camera cuts and frames without GPU headroom or a free presentation image. The renderer logs
-generated presents separately from game frames. Both features are off by default and require a restart.
+generated presents separately from game frames. Frame Generation is off by default. Both features require a restart.
 
 The Android **Preset** menu includes profiles for handhelds.
 
-- **Mobile Balanced** uses Adaptive 720p with 50% Near Environment LOD.
-- **Mobile Performance** uses fixed 544p with 25% Near Environment LOD for more headroom in crowded scenes.
-- **Mobile Quality** targets Snapdragon 8 Elite devices such as the AYN Odin 3. It uses fixed 900p with 75% Near Environment LOD and 75% Shadow Draw Distance.
+- **Mobile Balanced** is the default for new configurations. It uses adaptive 480p–720p with 720p output and 50% Near Environment LOD.
+- **Mobile Performance** uses fixed 480p with 720p output and 25% Near Environment LOD for more headroom in crowded scenes.
+- **Mobile Quality** targets Snapdragon 8 Elite devices such as the AYN Odin 3. It uses adaptive 720p–1080p with 1080p output, 75% Near Environment LOD and 75% Shadow Draw Distance. Performance on that hardware has not been verified.
 
-All three use a 30 FPS cap, Low shadows, full-resolution particles, and 100% Upscale Sharpening. Balanced and Performance use 50% Shadow Draw Distance. Restart after choosing a profile so the render resolution and detail settings take effect.
+All three use 16:9, a 30 FPS cap, GSR 2, Frame Generation off, Low shadows, full-resolution particles, and 100% Upscale Sharpening. Balanced and Performance use 50% Shadow Draw Distance. Restart after choosing a profile so the render resolution and detail settings take effect. Existing configurations retain their saved settings until a preset is selected, although the lower tier of Adaptive 720p is now 480p.
 
 Player one can use the Android device's built-in gyro and accelerometer when the connected gamepad has no gyro. A gamepad gyro takes priority. The device sensors follow the existing motion control setting and stop when the app goes into the background.
 

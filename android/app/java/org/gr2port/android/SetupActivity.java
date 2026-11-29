@@ -59,11 +59,14 @@ public final class SetupActivity extends Activity {
             baseName = saved.getString("baseName");
             updateName = saved.getString("updateName");
         }
-        if (activeImport == null && GameImport.canLaunch(this)) {
+        File files = getFilesDir();
+        if (new File(files, "renderer-smoke").isFile() || new File(files, "audio-smoke").isFile()) {
             play();
-            return;
+        } else if (activeImport == null && GameImport.canLaunch(this)) {
+            showReady();
+        } else {
+            showSetup();
         }
-        showSetup();
     }
 
     @Override
@@ -91,7 +94,7 @@ public final class SetupActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private void showSetup() {
+    private LinearLayout showPage() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         LinearLayout frame = new LinearLayout(this);
@@ -106,6 +109,20 @@ public final class SetupActivity extends Activity {
 
         TextView title = text(content, "Gravity Rush 2", 32, 0);
         title.setAccessibilityHeading(true);
+        setContentView(scroll);
+        return content;
+    }
+
+    private void showReady() {
+        status = null;
+        LinearLayout content = showPage();
+        Button playButton = button(content, "Play", 24, this::play);
+        button(content, "Graphics Settings", 8, this::showGraphics);
+        playButton.requestFocus();
+    }
+
+    private void showSetup() {
+        LinearLayout content = showPage();
         text(content, "Choose your base game and matching 1.11 update FPKGs. GR2port will extract both into app storage.", 16, 8);
 
         baseButton = button(content, "Choose base game PKG", 20, () -> pick(PICK_BASE));
@@ -120,8 +137,14 @@ public final class SetupActivity extends Activity {
         cancelButton = button(content, "Cancel import", 8, this::cancel);
         status = text(content, "", 16, 12);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        setContentView(scroll);
+        button(content, "Graphics Settings", 16, this::showGraphics);
         baseButton.requestFocus();
+    }
+
+    private void showGraphics() {
+        if (getFragmentManager().findFragmentByTag("graphics") == null) {
+            new LauncherGraphics().show(getFragmentManager(), "graphics");
+        }
     }
 
     private TextView text(LinearLayout parent, String label, int size, int top) {
@@ -228,7 +251,7 @@ public final class SetupActivity extends Activity {
             MAIN.postAtTime(this::refresh, this, SystemClock.uptimeMillis() + 200);
         } else {
             activeImport = null;
-            if (job.success) play();
+            if (job.success) showReady();
         }
     }
 

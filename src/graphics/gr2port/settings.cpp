@@ -32,13 +32,21 @@ std::filesystem::path ConfigPath() {
     return Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "config.json";
 }
 
-json ReadConfig() {
-    std::ifstream in{ConfigPath()};
+std::optional<json> ReadConfigFile(const std::filesystem::path& path) {
+    std::ifstream in{path};
     if (!in.good()) {
-        return json::object();
+        std::error_code error;
+        if (!std::filesystem::exists(path, error) && !error) {
+            return json::object();
+        }
+        return std::nullopt;
     }
     json root = json::parse(in, nullptr, false);
-    return root.is_object() ? root : json::object();
+    return root.is_object() ? std::optional{std::move(root)} : std::nullopt;
+}
+
+json ReadConfig() {
+    return ReadConfigFile(ConfigPath()).value_or(json::object());
 }
 
 bool ReadBool(const json& section, const char* key, bool fallback) {
@@ -353,17 +361,23 @@ const Values& Loaded() {
     return *g_values;
 }
 
-bool Write(const Values& values) {
-    g_values = values;
-    json root = ReadConfig();
-    root[Section] = ToJson(values);
+bool WriteConfigFile(const std::filesystem::path& path, json root, const Values& values) {
+    if (!root.contains(Section) || !root[Section].is_object()) {
+        root[Section] = json::object();
+    }
+    root[Section].update(ToJson(values));
     if (!root.contains(ForkSection) || !root[ForkSection].is_object()) {
         root[ForkSection] = json::object();
     }
     root[ForkSection][HalloweenKey] = values.game.halloween_items;
     // The file is written beside config.json and then takes its name, so a quit while it is
     // written leaves the old file whole.
-    std::filesystem::path written = ConfigPath();
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    if (error) {
+        return false;
+    }
+    std::filesystem::path written = path;
     written += ".new";
     {
         std::ofstream out{written, std::ios::trunc};
@@ -374,14 +388,18 @@ bool Write(const Values& values) {
             return false;
         }
     }
-    std::error_code error;
-    std::filesystem::rename(written, ConfigPath(), error);
+    std::filesystem::rename(written, path, error);
     if (error) {
         LOG_ERROR(Config, "GR2port: could not replace {}: {}",
-                  Common::FS::PathToUTF8String(ConfigPath()), error.message());
+                  Common::FS::PathToUTF8String(path), error.message());
         return false;
     }
     return true;
+}
+
+bool Write(const Values& values) {
+    g_values = values;
+    return WriteConfigFile(ConfigPath(), ReadConfig(), values);
 }
 
 } // namespace
@@ -470,6 +488,25 @@ std::string Describe() {
     values[HalloweenKey] = Loaded().game.halloween_items;
     return values.dump(-1, ' ', false, json::error_handler_t::replace);
 }
+
+#ifdef __ANDROID__
+bool EditFile(const std::filesystem::path& path, const std::function<bool(Values&)>& edit) {
+    std::scoped_lock lock{g_mutex};
+    std::optional<json> root = ReadConfigFile(path);
+    if (!root) {
+        return false;
+    }
+    Values values = FromJson(*root);
+    if (!edit(values)) {
+        return true;
+    }
+    if (!WriteConfigFile(path, std::move(*root), values)) {
+        return false;
+    }
+    g_values.reset();
+    return true;
+}
+#endif
 
 bool Update(const std::function<void(Values&)>& change) {
     std::scoped_lock lock{g_mutex};

@@ -33,6 +33,8 @@
 #include "graphics/gr2port/window.h"
 
 #ifdef __ANDROID__
+#include <nlohmann/json.hpp>
+
 #include "android/app/restart.h"
 #endif
 
@@ -1651,6 +1653,67 @@ bool Replace(VAddr module_base, const Hooks::Entry& entry, Xbyak::CodeGenerator&
 }
 
 } // namespace
+
+#ifdef __ANDROID__
+std::string LauncherSettings(const std::filesystem::path& config, std::string_view edits,
+                             bool save) {
+    using nlohmann::json;
+    const json changes = json::parse(edits, nullptr, false);
+    if (!changes.is_array()) {
+        return {};
+    }
+    const auto visible = [](const Setting& setting) {
+        const std::string_view label = setting.label;
+        return label != "Display Mode" && label != "Monitor Resolution";
+    };
+    json rows = json::array();
+    bool valid = false;
+    const bool ok = Settings::EditFile(config, [&](Values& values) {
+        for (const auto& change : changes) {
+            if (!change.is_array() || change.size() != 2 || !change[0].is_number_unsigned() ||
+                !change[1].is_number_unsigned()) {
+                return false;
+            }
+            const u64 row = change[0].get<u64>();
+            const u64 choice = change[1].get<u64>();
+            if (row >= Table.size() || !visible(Table[row]) ||
+                choice >= static_cast<u64>(CycleCount(Table[row], values))) {
+                return false;
+            }
+            Table[row].set(values, static_cast<int>(choice));
+        }
+        values.graphics.preset = Settings::MatchPreset(values.game, values.graphics);
+        constexpr std::array<std::string_view, 5> first{
+            "Preset", "Render Resolution", "FPS Cap", "Upscaler", "Frame Generation"};
+        const auto add = [&](const Setting& setting) {
+            Names choices = setting.names(values);
+            const int selected = setting.get(values);
+            const std::string name = selected >= 0 && selected < static_cast<int>(choices.size())
+                                         ? choices[selected]
+                                         : std::string{};
+            if (setting.custom_last) {
+                choices.pop_back();
+            }
+            rows.push_back({{"id", &setting - Table.data()}, {"label", setting.label},
+                            {"value", name}, {"selected", selected}, {"choices", choices}});
+        };
+        for (const std::string_view label : first) {
+            const auto setting = std::ranges::find(Table, label, &Setting::label);
+            if (setting != Table.end()) {
+                add(*setting);
+            }
+        }
+        for (const Setting& setting : Table) {
+            if (visible(setting) && std::ranges::find(first, setting.label) == first.end()) {
+                add(setting);
+            }
+        }
+        valid = true;
+        return save && !changes.empty();
+    });
+    return ok && valid ? rows.dump() : std::string{};
+}
+#endif
 
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     SetBase(module_base);

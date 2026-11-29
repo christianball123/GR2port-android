@@ -4,6 +4,11 @@
 #pragma once
 
 #include <cstddef>
+#ifdef __ANDROID__
+#include <filesystem>
+#include <string>
+#include <string_view>
+#endif
 
 #include "common/types.h"
 
@@ -48,5 +53,10 @@ void EndTitle();
 
 /// Renderer: the vendor of its GPU, which decides whether the page offers DLSS.
 void SetGpuVendor(u32 vendor);
+
+#ifdef __ANDROID__
+std::string LauncherSettings(const std::filesystem::path& config, std::string_view edits,
+                             bool save);
+#endif
 
 } // namespace Gr2Port::GraphicsMenu

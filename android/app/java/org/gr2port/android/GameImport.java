@@ -61,9 +61,6 @@ final class GameImport {
     }
 
     static boolean canLaunch(Context context) {
-        File internal = context.getFilesDir();
-        if (new File(internal, "renderer-smoke").isFile()
-                || new File(internal, "audio-smoke").isFile()) return true;
         File game = gameDirectory(context);
         if (game == null) return false;
         File[] entries = game.listFiles(file -> new File(file, "sce_sys/param.sfo").isFile()

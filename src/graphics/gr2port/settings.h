@@ -5,6 +5,9 @@
 
 #include <array>
 #include <functional>
+#ifdef __ANDROID__
+#include <filesystem>
+#endif
 #include <map>
 #include <optional>
 #include <string>
@@ -455,5 +458,10 @@ bool Update(const std::function<void(Values&)>& change);
 
 /// The settings in use, with the keys config.json holds them under, on one line.
 std::string Describe();
+
+#ifdef __ANDROID__
+// The launcher provides the config path before SDL has an Activity. Return true from edit to save.
+bool EditFile(const std::filesystem::path& path, const std::function<bool(Values&)>& edit);
+#endif
 
 } // namespace Gr2Port::Settings
