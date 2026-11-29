@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#ifdef __ANDROID__
+#include <atomic>
+#endif
 #include <cmath>
 #include <mutex>
 #include <string>
@@ -16,6 +19,9 @@ namespace {
 
 std::mutex g_mutex;
 Values g_values;
+#ifdef __ANDROID__
+std::atomic<bool> g_show_counter{false};
+#endif
 
 // The outline is about a fourteenth of the font's height, at least a pixel.
 void OutlinedText(const std::string& text) {
@@ -67,5 +73,30 @@ void Draw(float presented_fps) {
     }
     OutlinedText(line);
 }
+
+#ifdef __ANDROID__
+void SetCounter(bool enabled) {
+    g_show_counter.store(enabled, std::memory_order_relaxed);
+}
+
+void DrawCounter() {
+    if (!g_show_counter.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const Values values = Get();
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos({viewport->WorkPos.x + viewport->WorkSize.x - 8.0f,
+                            viewport->WorkPos.y + 8.0f},
+                           ImGuiCond_Always, {1.0f, 0.0f});
+    if (ImGui::Begin("##fps_counter", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs |
+                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking |
+                         ImGuiWindowFlags_NoBackground)) {
+        OutlinedText(values.drawing ? fmt::format("{:.0f} FPS", values.presented_fps) : "-- FPS");
+    }
+    ImGui::End();
+}
+#endif
 
 } // namespace Gr2Port::FrameStats

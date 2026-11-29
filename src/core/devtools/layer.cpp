@@ -231,6 +231,11 @@ void L::Draw() {
         End();
     }
 
+#ifdef __ANDROID__
+    if (!show_simple_fps) {
+        Gr2Port::FrameStats::DrawCounter();
+    }
+#endif
     if (DebugState.IsShowingDebugMenuBar()) {
         PushFont(io.Fonts->Fonts[IMGUI_FONT_MONO]);
         PushID("DevtoolsLayer");

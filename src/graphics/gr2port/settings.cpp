@@ -250,6 +250,7 @@ Values FromJson(const json& root) {
     Display& display = values.display;
 #ifdef __ANDROID__
     display.second_screen_companion = ReadBool(section, "second_screen_companion", true);
+    display.fps_counter = ReadBool(section, "fps_counter", display.fps_counter);
 #endif
     display.fullscreen = ReadBool(section, "fullscreen", display.fullscreen);
     display.exclusive = ReadBool(section, "exclusive_fullscreen", display.exclusive);
@@ -293,6 +294,7 @@ json ToJson(const Values& values) {
         {"fullscreen", display.fullscreen},
 #ifdef __ANDROID__
         {"second_screen_companion", display.second_screen_companion},
+        {"fps_counter", display.fps_counter},
 #endif
         {"exclusive_fullscreen", display.exclusive},
         {"monitor",

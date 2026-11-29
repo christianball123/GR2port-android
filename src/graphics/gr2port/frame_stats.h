@@ -12,6 +12,9 @@ struct Values {
     bool drawing = false;
     /// Game frames per second, as the game's own threads finish them.
     double game_fps = 0.0;
+#ifdef __ANDROID__
+    double presented_fps = 0.0;
+#endif
     /// GPU time per drawn frame, render thread work per drawn frame, its wait for a frame slot
     /// and a swapchain image, and the capture on the game's draw thread per game frame.
     double gpu_ms = 0.0;
@@ -29,5 +32,10 @@ Values Get();
 /// In an ImGui window: the counter on one line, white with a black outline, from the presented
 /// frame rate and the values published last.
 void Draw(float presented_fps);
+
+#ifdef __ANDROID__
+void SetCounter(bool enabled);
+void DrawCounter();
+#endif
 
 } // namespace Gr2Port::FrameStats

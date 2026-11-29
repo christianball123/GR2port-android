@@ -673,6 +673,9 @@ const auto Table = std::to_array<Setting>({
          values.game.render_size = std::string(GamePatches::RenderSizes[choice].name);
      }},
 #ifdef __ANDROID__
+    {"FPS Counter", &SwitchNames,
+     [](const Values& values) { return values.display.fps_counter ? 0 : 1; },
+     [](Values& values, int choice) { values.display.fps_counter = choice == 0; }},
     {"Second Screen Companion", &SwitchNames,
      [](const Values& values) { return values.display.second_screen_companion ? 0 : 1; },
      [](Values& values, int choice) { values.display.second_screen_companion = choice == 0; }},
@@ -1223,6 +1226,7 @@ void CopyPage(const Values& values, Values& stored) {
     stored.display.vsync = values.display.vsync;
 #ifdef __ANDROID__
     stored.display.second_screen_companion = values.display.second_screen_companion;
+    stored.display.fps_counter = values.display.fps_counter;
 #endif
     stored.display.fullscreen = values.display.fullscreen;
     stored.display.exclusive = values.display.exclusive;
@@ -1683,8 +1687,8 @@ std::string LauncherSettings(const std::filesystem::path& config, std::string_vi
             Table[row].set(values, static_cast<int>(choice));
         }
         values.graphics.preset = Settings::MatchPreset(values.game, values.graphics);
-        constexpr std::array<std::string_view, 5> first{
-            "Preset", "Render Resolution", "FPS Cap", "Upscaler", "Frame Generation"};
+        constexpr std::array<std::string_view, 6> first{
+            "Preset", "Render Resolution", "FPS Cap", "FPS Counter", "Upscaler", "Frame Generation"};
         const auto add = [&](const Setting& setting) {
             Names choices = setting.names(values);
             const int selected = setting.get(values);

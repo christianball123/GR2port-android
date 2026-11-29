@@ -175,6 +175,9 @@ struct Published {
     double wait_ms = 0.0;
     double gpu_ms = 0.0;
     u64 capture_ns = 0;
+#ifdef __ANDROID__
+    u32 failed_presents = 0;
+#endif
 };
 constexpr auto PublishPeriod = std::chrono::milliseconds{500};
 
@@ -380,6 +383,9 @@ private:
 std::atomic<bool> g_settings_changed{false};
 
 bool Thread::Init() {
+#ifdef __ANDROID__
+    FrameStats::SetCounter(started.display.fps_counter);
+#endif
     SDL_Window* const window = Window::Show();
     if (window == nullptr || !CreateDevice(window, d)) {
         return false;
@@ -650,6 +656,9 @@ void Thread::TakeSettings() {
         Catcher::Note("settings change while the game runs", 0);
     }
     const Settings::Values live = Live(started, Settings::Get());
+#ifdef __ANDROID__
+    FrameStats::SetCounter(live.display.fps_counter);
+#endif
     if (d.device.waitIdle(d.dispatch) != vk::Result::eSuccess) {
         return;
     }
@@ -2123,14 +2132,28 @@ void Thread::PublishStats() {
         FrameStats::Publish({
             .drawing = true,
             .game_fps = static_cast<double>(game_frames - published.game_frames) / seconds,
+#ifdef __ANDROID__
+            .presented_fps = (frames - (stats.failed_presents - published.failed_presents)) / seconds,
+#endif
             .gpu_ms = timed > 0 ? (stats.gpu_ms[0] - published.gpu_ms) / timed : 0.0,
             .render_ms = (stats.work_ms - published.work_ms) / frames,
             .wait_ms = (stats.wait_ms - published.wait_ms) / frames,
             .capture_ms = static_cast<double>(capture_ns - published.capture_ns) * 1e-6 / frames,
         });
     }
-    published = {now,           game_frames,   stats.frames,    stats.timed,
-                 stats.work_ms, stats.wait_ms, stats.gpu_ms[0], capture_ns};
+    published = {
+        .time = now,
+        .game_frames = game_frames,
+        .frames = stats.frames,
+        .timed = stats.timed,
+        .work_ms = stats.work_ms,
+        .wait_ms = stats.wait_ms,
+        .gpu_ms = stats.gpu_ms[0],
+        .capture_ns = capture_ns,
+#ifdef __ANDROID__
+        .failed_presents = stats.failed_presents,
+#endif
+    };
 }
 
 void Thread::Run() {
@@ -2215,6 +2238,7 @@ Settings::Values Live(const Settings::Values& started, const Settings::Values& w
     live.display.vsync = wanted.display.vsync;
 #ifdef __ANDROID__
     live.display.second_screen_companion = wanted.display.second_screen_companion;
+    live.display.fps_counter = wanted.display.fps_counter;
 #endif
     // The window takes these at once; Window::Apply shows them.
     live.display.fullscreen = wanted.display.fullscreen;

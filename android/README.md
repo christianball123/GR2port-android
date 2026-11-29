@@ -122,6 +122,9 @@ To test the renderer without a dump, run `adb shell run-as org.gr2port.android t
 
 Open **Graphics Settings** in the Android launcher, select your settings, and press **Save** before pressing **Play**. The game reads those settings on startup. The in-game title and System menus also offer Graphics Settings. In those menus, press Back to save and restart when prompted.
 
+Turn on **FPS Counter** in Graphics Settings to show the rendered frame rate in the upper-right
+corner. It updates twice a second and applies when you save. Generated frames are excluded.
+
 **Upscale Sharpening** adjusts the filter used when the SDR gameplay image is enlarged to fit the screen. Off uses the original bilinear filter. Use **Render Resolution** to choose the scene size.
 
 **Adaptive 720p** and **Adaptive 1080p** start at their full resolution, fall to 480p and 720p respectively when GPU frame time approaches the frame cap, and return to full resolution after sustained headroom. Restart the app to enable them. Switching scene size can cause a brief hitch.
