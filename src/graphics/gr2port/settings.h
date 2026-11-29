@@ -330,8 +330,13 @@ constexpr Preset MobilePreset(std::string_view key, std::string_view name, std::
 }
 #endif
 
-/// From the cheapest to the finest; PS4 Original is the game's own.
+/// From the cheapest to the finest for the current platform.
 inline constexpr std::array Presets{
+#ifdef __ANDROID__
+    MobilePreset("mobile_performance", "Mobile Performance", GamePatches::Fixed480p, 25),
+    MobilePreset("mobile_balanced", "Mobile Balanced (Default)", GamePatches::AdaptiveRenderSize, 50),
+    MobilePreset("mobile_quality", "Mobile Quality", GamePatches::Adaptive1080p, 75, 75),
+#else
     Preset{.key = "lowest",
            .name = "Lowest",
            .shadows = Quality::Off,
@@ -360,11 +365,6 @@ inline constexpr std::array Presets{
            .fog_shadows = false,
            .half_resolution_particles = true,
            .anisotropic_filtering = 2},
-#ifdef __ANDROID__
-    MobilePreset("mobile_performance", "Mobile Performance", GamePatches::Fixed480p, 25),
-    MobilePreset("mobile_balanced", "Mobile Balanced", GamePatches::AdaptiveRenderSize, 50),
-    MobilePreset("mobile_quality", "Mobile Quality", GamePatches::Adaptive1080p, 75, 75),
-#endif
     Preset{.key = "steamdeck",
            .name = "Steam Deck",
            .shadows = Quality::Low,
@@ -431,6 +431,7 @@ inline constexpr std::array Presets{
            .character_detail = DetailLevels.front(),
            .texture_streaming_mb = 0,
            .shadow_distance = ShadowDistanceLevels.back()},
+#endif
 };
 
 /// The preset's passes, with its key.

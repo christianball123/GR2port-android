@@ -134,9 +134,10 @@ It interpolates gameplay using camera motion and retains the current HUD. It ski
 camera cuts and frames without GPU headroom or a free presentation image. The renderer logs
 generated presents separately from game frames. Frame Generation is off by default. Both features require a restart.
 
-The Android **Preset** menu includes profiles for handhelds.
+The Android **Preset** menu offers three mobile profiles. **Custom** appears when your settings
+do not match one of them.
 
-- **Mobile Balanced** is the default for new configurations. It uses adaptive 480p–720p with 720p output and 50% Near Environment LOD.
+- **Mobile Balanced (Default)** applies to new configurations. It uses adaptive 480p–720p with 720p output and 50% Near Environment LOD.
 - **Mobile Performance** uses fixed 480p with 720p output and 25% Near Environment LOD for more headroom in crowded scenes.
 - **Mobile Quality** targets Snapdragon 8 Elite devices such as the AYN Odin 3. It uses adaptive 720p–1080p with 1080p output, 75% Near Environment LOD and 75% Shadow Draw Distance. Performance on that hardware has not been verified.
 
@@ -156,7 +157,8 @@ python android/scripts/thor_input.py --serial SERIAL move-up --hold 3
 
 ## Native 720p on the AYN Thor
 
-In **System → Graphics Settings**, select the **Low** preset, set **Shadows** to **Off**, **Render Resolution** to **720p**, and **FPS Cap** to **30 FPS**. Restart the game to apply the render resolution. This keeps the other Low effects and renders the scene at 1280×720 before scaling it to the main display. The Episode 0 worksite held 30 drawn FPS in repeated samples with this profile. Later chapters still need performance checks.
+Earlier Episode 0 worksite benchmarks held 30 drawn FPS with the former Low preset, shadows off,
+native 1280×720, and a 30 FPS cap. Later chapters still need performance checks at those settings.
 
 Enabling **Anti-Aliasing** while keeping **Anisotropic Filtering** at **2×** also held 30 FPS in the Episode 0 worksite benchmark. With anti-aliasing and 4× filtering together, the same benchmark skipped frames.
 
@@ -182,7 +184,7 @@ python android/scripts/thor_benchmark.py android/benchmarks/thor-main-story.json
 
 Add more report paths after `--merge` as episodes are measured. The merge checks that the runs used the same configuration and writes the coverage report even if `--require-complete` fails. Use `--min-fps` to flag an episode whose slowest measured window falls below the target.
 
-For the 30 FPS Steam Deck target, apply the Steam Deck preset at 720p with the aspect set to 16:9 and the cap set to 30 FPS. Restart to apply the display settings. Use `--steam-deck-16-9 --require-precise-timing --min-fps 30 --no-skips --max-present-p99-ms 36 --max-present-gap-ms 50` for both live acceptance runs and the campaign merge. The settings check requires the Thor, native 1280x720, the preset's graphical effects and disabled pass timing instrumentation. Precise timing requires the updated renderer's six-decimal duration and failed-presentation count. FPS excludes failed present calls, and any failed present is reported by the gate. Present gaps measure the renderer's calls to Vulkan presentation, so visual and physical display checks remain necessary. Older logs can be evaluated without `--require-precise-timing` for historical comparisons. The gate reports every failing measured window even if campaign coverage is incomplete. Strict mode also retains zero-draw and missing-scene reporting windows so they cannot be silently omitted, requires the scenario workload and sample count from the manifest, and requires valid pacing evidence even without explicit pacing limits. Live runs verify the installed APK's SHA-256 at each checkpoint, and merges require matching valid hashes. Rerun reports that lack the hash before merging them. Mission-start coverage still requires additional traversal and combat routes to establish full-game performance.
+For comparison with the older 30 FPS Steam Deck tests, use the `STEAM_DECK_16_9` settings in [the benchmark script](scripts/thor_benchmark.py). Restart to apply the display settings. Use `--steam-deck-16-9 --require-precise-timing --min-fps 30 --no-skips --max-present-p99-ms 36 --max-present-gap-ms 50` for both live acceptance runs and the campaign merge. The settings check requires the Thor, native 1280x720, the preset's graphical effects and disabled pass timing instrumentation. Precise timing requires the updated renderer's six-decimal duration and failed-presentation count. FPS excludes failed present calls, and any failed present is reported by the gate. Present gaps measure the renderer's calls to Vulkan presentation, so visual and physical display checks remain necessary. Older logs can be evaluated without `--require-precise-timing` for historical comparisons. The gate reports every failing measured window even if campaign coverage is incomplete. Strict mode also retains zero-draw and missing-scene reporting windows so they cannot be silently omitted, requires the scenario workload and sample count from the manifest, and requires valid pacing evidence even without explicit pacing limits. Live runs verify the installed APK's SHA-256 at each checkpoint, and merges require matching valid hashes. Rerun reports that lack the hash before merging them. Mission-start coverage still requires additional traversal and combat routes to establish full-game performance.
 
 For detailed GPU attribution on the isolated Apollo worksite test profile, run:
 
