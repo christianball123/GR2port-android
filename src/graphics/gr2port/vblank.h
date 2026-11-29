@@ -17,6 +17,10 @@ namespace Gr2Port::Vblank {
 /// Main thread: the refresh rate of the monitor the window is on, in Hz, or 0 when unknown.
 void SetRefreshRate(double rate);
 
+#ifdef __ANDROID__
+double RefreshRate();
+#endif
+
 /// Render thread: whether the swapchain's presents wait for the monitor's refresh.
 void SetSynced(bool synced);
 

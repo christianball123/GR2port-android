@@ -22,6 +22,17 @@ public:
     /// Acquires the next image, signalling acquired; false when the swapchain needs creating.
     bool Acquire(vk::Semaphore acquired, u32& index);
 
+#ifdef __ANDROID__
+    void SetFrameGeneration(bool wanted) {
+        frame_generation_wanted = wanted;
+    }
+    bool FrameGenerationReady() const {
+        return frame_generation_ready;
+    }
+    // A zero timeout leaves the semaphore unsignalled when no extra image is ready.
+    bool TryAcquire(vk::Semaphore acquired, u32& index, bool& needs_recreate);
+#endif
+
     /// Presents image index after its rendered semaphore; false when the swapchain needs
     /// creating.
     bool Present(u32 index);
@@ -52,10 +63,13 @@ public:
 
 private:
     void Destroy();
+    vk::Result Acquire(vk::Semaphore acquired, u32& index, u64 timeout);
 
     Device& d;
 #ifdef __ANDROID__
     bool surface_lost = false;
+    bool frame_generation_wanted = false;
+    bool frame_generation_ready = false;
 #endif
     vk::SwapchainKHR swapchain;
     vk::Format format = vk::Format::eUndefined;

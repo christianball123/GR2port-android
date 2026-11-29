@@ -67,6 +67,9 @@ constexpr std::pair<Quality, std::string_view> ShadowQualityNames[] = {
 constexpr std::pair<Upscaler, std::string_view> UpscalerNames[] = {
     {Upscaler::Off, "off"},   {Upscaler::Fsr3, "fsr3"}, {Upscaler::Fsr4, "fsr4"},
     {Upscaler::Dlss, "dlss"}, {Upscaler::Xess, "xess"},
+#ifdef __ANDROID__
+    {Upscaler::Gsr2, "gsr2"},
+#endif
 };
 
 constexpr std::pair<UpscaleQuality, std::string_view> UpscaleQualityNames[] = {
@@ -159,6 +162,9 @@ void ReadGraphics(const json& section, Graphics& graphics) {
     graphics.hud_health_bar = ReadBool(section, "hud_health_bar", graphics.hud_health_bar);
     graphics.hud_crosshair = ReadBool(section, "hud_crosshair", graphics.hud_crosshair);
     graphics.upscaler = ReadName(section, "upscaler", graphics.upscaler, UpscalerNames);
+#ifdef __ANDROID__
+    graphics.frame_generation = ReadBool(section, "frame_generation", graphics.frame_generation);
+#endif
     graphics.upscale_quality =
         ReadName(section, "upscale_quality", graphics.upscale_quality, UpscaleQualityNames);
     graphics.texture_streaming_mb =
@@ -315,6 +321,9 @@ json ToJson(const Values& values) {
         {"field_of_view", values.graphics.field_of_view},
         {"screen_shake", values.graphics.screen_shake},
         {"upscaler", NameOf(values.graphics.upscaler, UpscalerNames)},
+#ifdef __ANDROID__
+        {"frame_generation", values.graphics.frame_generation},
+#endif
         {"upscale_quality", NameOf(values.graphics.upscale_quality, UpscaleQualityNames)},
         {"upscale_sharpening", values.graphics.upscale_sharpening},
         {"hud_gravity_meter", values.graphics.hud_gravity_meter},

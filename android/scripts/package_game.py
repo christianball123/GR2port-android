@@ -141,6 +141,7 @@ def main():
         run(aapt, "link", "-I", platform, "--manifest", app / "AndroidManifest.xml", "-o", unaligned)
         with ZipFile(unaligned, "a", compression=ZIP_STORED) as apk:
             apk.write(work / "classes.dex", "classes.dex")
+            apk.write(app / "gsr2-license.txt", "assets/licenses/gsr2.txt")
             for name, path in libraries.items():
                 apk.write(path, f"lib/arm64-v8a/{name}")
         run(align, "-P", "16", "-f", "4", unaligned, aligned)

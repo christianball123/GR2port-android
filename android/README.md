@@ -107,6 +107,15 @@ On Android, open **Graphics Settings** from the title menu to change the preset,
 
 **Adaptive 720p** is an optional Render Resolution setting. It starts at 720p, falls to 544p when GPU frame time approaches the frame cap, and returns to 720p after sustained headroom. Restart the app to enable it. Switching scene size can cause a brief hitch.
 
+**Snapdragon GSR 2** is an optional Upscaler. At fixed 1080p it reconstructs the world from
+968×544 before the HUD is drawn. With Adaptive 720p it keeps the picture at 720p and reconstructs
+from whichever of the two tiers is active. Upscale Sharpening controls the reconstructed world.
+
+**Frame Generation** offers an experimental 2× mode for a 30 FPS cap and a 60 Hz SDR display.
+It interpolates gameplay using camera motion and retains the current HUD. It skips UI-only frames,
+camera cuts and frames without GPU headroom or a free presentation image. The renderer logs
+generated presents separately from game frames. Both features are off by default and require a restart.
+
 The Android **Preset** menu includes profiles for handhelds.
 
 - **Mobile Balanced** uses Adaptive 720p with 50% Near Environment LOD.

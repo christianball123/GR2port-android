@@ -103,6 +103,7 @@ vk::PresentModeKHR PickMode(const std::vector<vk::PresentModeKHR>& modes, Settin
 bool Swapchain::Create(u32 width, u32 height) {
     const auto& dl = d.dispatch;
 #ifdef __ANDROID__
+    frame_generation_ready = false;
     if (surface_lost) {
         if (d.surface) {
             if (d.device.waitIdle(dl) != vk::Result::eSuccess) {
@@ -154,6 +155,14 @@ bool Swapchain::Create(u32 width, u32 height) {
     } else if (vsync == Settings::VSync::TripleBuffered) {
         image_count = std::max(caps.minImageCount, 3u);
     }
+    vk::PresentModeKHR present_mode = PickMode(modes, vsync);
+#ifdef __ANDROID__
+    if (frame_generation_wanted && surface_format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear &&
+        (caps.maxImageCount == 0 || caps.maxImageCount > caps.minImageCount)) {
+        present_mode = vk::PresentModeKHR::eFifo;
+        image_count = caps.minImageCount + 2;
+    }
+#endif
     if (caps.maxImageCount != 0) {
         image_count = std::min(image_count, caps.maxImageCount);
     }
@@ -176,7 +185,7 @@ bool Swapchain::Create(u32 width, u32 height) {
                       vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eTransferSrc,
         .preTransform = transform,
         .compositeAlpha = vk::CompositeAlphaFlagBitsKHR::eOpaque,
-        .presentMode = PickMode(modes, vsync),
+        .presentMode = present_mode,
         .clipped = true,
         .oldSwapchain = old,
     };
@@ -211,6 +220,12 @@ bool Swapchain::Create(u32 width, u32 height) {
         d.device.setHdrMetadataEXT(swapchain, metadata, dl);
     }
     images = d.device.getSwapchainImagesKHR(swapchain, dl).value;
+#ifdef __ANDROID__
+    frame_generation_ready = frame_generation_wanted && !hdr &&
+                             surface_format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear &&
+                             present_mode == vk::PresentModeKHR::eFifo &&
+                             images.size() > caps.minImageCount;
+#endif
     for (const vk::Image image : images) {
         const vk::ImageViewCreateInfo view_info{
             .image = image,
@@ -241,22 +256,39 @@ void Swapchain::Destroy() {
 }
 
 bool Swapchain::Acquire(vk::Semaphore acquired, u32& index) {
+    const vk::Result result = Acquire(acquired, index, UINT64_MAX);
+    return result == vk::Result::eSuccess || result == vk::Result::eSuboptimalKHR;
+}
+
+#ifdef __ANDROID__
+bool Swapchain::TryAcquire(vk::Semaphore acquired, u32& index, bool& needs_recreate) {
+    const vk::Result result = Acquire(acquired, index, 0);
+    if (result == vk::Result::eSuccess || result == vk::Result::eSuboptimalKHR) {
+        return true;
+    }
+    if (result != vk::Result::eNotReady && result != vk::Result::eTimeout) {
+        needs_recreate = true;
+    }
+    return false;
+}
+#endif
+
+vk::Result Swapchain::Acquire(vk::Semaphore acquired, u32& index, u64 timeout) {
     if (!swapchain) {
-        return false;
+        return vk::Result::eErrorOutOfDateKHR;
     }
     const auto [result, image] =
-        d.device.acquireNextImageKHR(swapchain, UINT64_MAX, acquired, nullptr, d.dispatch);
+        d.device.acquireNextImageKHR(swapchain, timeout, acquired, nullptr, d.dispatch);
     DeviceLost::Check(d, result, "the swapchain's next image");
 #ifdef __ANDROID__
     if (result == vk::Result::eErrorSurfaceLostKHR) {
         surface_lost = true;
     }
 #endif
-    if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) {
-        return false;
+    if (result == vk::Result::eSuccess || result == vk::Result::eSuboptimalKHR) {
+        index = image;
     }
-    index = image;
-    return true;
+    return result;
 }
 
 bool Swapchain::Present(u32 index) {

@@ -8,6 +8,9 @@
 
 namespace Gr2Port {
 class Memory;
+#ifdef __ANDROID__
+struct Image;
+#endif
 }
 
 // The game's screen drawing, on the render thread: an image for each of the game's targets, which
@@ -49,6 +52,11 @@ bool WorldGain();
 
 /// A target's size, 0 by 0 when the renderer has no image for it.
 vk::Extent2D TargetExtent(u32 target);
+
+#ifdef __ANDROID__
+const Image* TargetImage(const Scene::Header& header, u32 target);
+vk::Rect2D PresentArea(vk::Extent2D source, vk::Extent2D extent);
+#endif
 
 /// After Record: copies a target's pixels to buffer, rows of 4 bytes per pixel in RGBA order.
 void CopyTarget(vk::CommandBuffer cmd, u32 target, vk::Buffer buffer);

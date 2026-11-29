@@ -876,15 +876,15 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet
     }
 }
 
-void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Extent2D extent,
-                   [[maybe_unused]] u32 upscale_sharpening) {
-    const auto& dl = g_device->dispatch;
-    if (!HasImage(header, header.ui.picture) || extent.width == 0 || extent.height == 0) {
-        return;
-    }
-    const u32 picture = Scene::UiTargetHandles + header.ui.picture;
+#ifdef __ANDROID__
+const Image* TargetImage(const Scene::Header& header, u32 target) {
+    return HasImage(header, target) ? &g_images[target] : nullptr;
+}
+#else
+static
+#endif
+vk::Rect2D PresentArea(vk::Extent2D source, vk::Extent2D extent) {
     // The back buffer keeps its shape, centred in the window.
-    const vk::Extent2D source = g_images[header.ui.picture].extent;
     const float scale =
         std::min(static_cast<float>(extent.width) / static_cast<float>(source.width),
                  static_cast<float>(extent.height) / static_cast<float>(source.height));
@@ -894,14 +894,24 @@ void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Exten
         std::clamp(static_cast<u32>(std::lround(scale * static_cast<float>(source.height))), 1u,
                    extent.height),
     };
-    const vk::Rect2D area{{static_cast<s32>((extent.width - fitted.width) / 2),
-                           static_cast<s32>((extent.height - fitted.height) / 2)},
-                          fitted};
+    return {{static_cast<s32>((extent.width - fitted.width) / 2),
+             static_cast<s32>((extent.height - fitted.height) / 2)}, fitted};
+}
+
+void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Extent2D extent,
+                   [[maybe_unused]] u32 upscale_sharpening) {
+    const auto& dl = g_device->dispatch;
+    if (!HasImage(header, header.ui.picture) || extent.width == 0 || extent.height == 0) {
+        return;
+    }
+    const u32 picture = Scene::UiTargetHandles + header.ui.picture;
+    const vk::Extent2D source = g_images[header.ui.picture].extent;
+    const vk::Rect2D area = PresentArea(source, extent);
     const vk::Viewport viewport{
         .x = static_cast<float>(area.offset.x),
         .y = static_cast<float>(area.offset.y),
-        .width = static_cast<float>(fitted.width),
-        .height = static_cast<float>(fitted.height),
+        .width = static_cast<float>(area.extent.width),
+        .height = static_cast<float>(area.extent.height),
         .maxDepth = 1.0f,
     };
     const std::array sets{Textures::Set(), g_sampler_set};
@@ -945,6 +955,9 @@ void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Exten
     } else {
         SdrPresentPush push{.picture = picture};
 #ifdef __ANDROID__
+        const float scale =
+            std::min(static_cast<float>(extent.width) / static_cast<float>(source.width),
+                     static_cast<float>(extent.height) / static_cast<float>(source.height));
         if (upscale_sharpening != 0 && header.ui.only == 0 && scale > 1.0f) {
             push.source_size = {static_cast<float>(source.width), static_cast<float>(source.height)};
             push.inverse_source_size = {1.0f / push.source_size[0], 1.0f / push.source_size[1]};

@@ -103,6 +103,9 @@ enum class Upscaler : u32 {
     Fsr4,
     Dlss,
     Xess,
+#ifdef __ANDROID__
+    Gsr2,
+#endif
 };
 
 /// The upscaler's ratio of output to scene size: Native 1, Quality 1.5, Balanced 1.7, Performance
@@ -201,6 +204,9 @@ struct Graphics {
     /// The upscaler and its quality. Presets leave them.
     Upscaler upscaler{Upscaler::Off};
     UpscaleQuality upscale_quality{UpscaleQuality::Quality};
+#ifdef __ANDROID__
+    bool frame_generation{false};
+#endif
     /// How strongly the upscaled picture is sharpened, in percent, an UpscaleSharpeningLevels
     /// entry. 0 leaves the upscaled picture as it is.
     u32 upscale_sharpening{0};

@@ -330,6 +330,9 @@ void ApplyPreset(Values& values, const Settings::Preset& preset) {
     graphics.screen_shake = values.graphics.screen_shake;
     graphics.shadow_distance = preset.shadow_distance.value_or(values.graphics.shadow_distance);
     graphics.upscaler = values.graphics.upscaler;
+#ifdef __ANDROID__
+    graphics.frame_generation = values.graphics.frame_generation;
+#endif
     graphics.upscale_quality = values.graphics.upscale_quality;
     graphics.upscale_sharpening =
         preset.upscale_sharpening.value_or(values.graphics.upscale_sharpening);
@@ -604,6 +607,16 @@ const auto Table = std::to_array<Setting>({
      }},
     {"Upscaler Sharpening",
 #else
+    {"Upscaler", [](const Values&) { return Choices({"Off", "Snapdragon GSR 2"}); },
+     [](const Values& values) {
+         return values.graphics.upscaler == Settings::Upscaler::Gsr2 ? 1 : 0;
+     },
+     [](Values& values, int choice) {
+         values.graphics.upscaler = choice == 0 ? Settings::Upscaler::Off : Settings::Upscaler::Gsr2;
+     }},
+    {"Frame Generation", [](const Values&) { return Choices({"Off", "2x (Experimental)"}); },
+     [](const Values& values) { return values.graphics.frame_generation ? 1 : 0; },
+     [](Values& values, int choice) { values.graphics.frame_generation = choice != 0; }},
     {"Upscale Sharpening",
 #endif
      [](const Values&) {

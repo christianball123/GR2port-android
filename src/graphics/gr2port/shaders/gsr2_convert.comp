@@ -1,0 +1,74 @@
+// SPDX-FileCopyrightText: 2024 Qualcomm Innovation Center, Inc.
+// SPDX-FileCopyrightText: 2026 GR2port Android contributors
+// SPDX-License-Identifier: BSD-3-Clause
+// Adapted from SnapdragonStudios/snapdragon-gsr at d926f074bcb9d714e179f1ce0fcb9ee2eeb5074e.
+
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+#include "gsr2_params.glsl"
+
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D InputColor;
+layout(set = 0, binding = 1) uniform sampler2D InputDepth;
+layout(set = 0, binding = 2) uniform sampler2D InputVelocity;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D MotionDepthClipAlphaBuffer;
+layout(set = 0, binding = 4, r32ui) uniform writeonly uimage2D YCoCgColor;
+
+void main()
+{
+    float Exposure_co_rcp = 1.0;
+    vec2 ViewportSizeInverse = params.renderSizeRcp;
+    uvec2 InputPos = gl_GlobalInvocationID.xy;
+
+    if (any(greaterThanEqual(InputPos, params.renderSize))) {
+        return;
+    }
+    vec2 gatherCoord = vec2(gl_GlobalInvocationID.xy) * ViewportSizeInverse;
+
+    vec4 topleft = textureGather(InputDepth, gatherCoord, 0);
+    vec2 v10 = vec2(ViewportSizeInverse.x*2.0, 0.0);
+    vec4 topRight = textureGather(InputDepth,(gatherCoord+v10), 0);
+    vec2 v12 = vec2(0.0, ViewportSizeInverse.y*2.0);
+    vec4 bottomLeft = textureGather(InputDepth,(gatherCoord+v12), 0);
+    vec2 v14 = vec2(ViewportSizeInverse.x*2.0, ViewportSizeInverse.y*2.0);
+    vec4 bottomRight = textureGather(InputDepth,(gatherCoord+v14), 0);
+
+    // GR2 uses reverse depth and supplies previous minus current NDC motion.
+    const float nearDepth = max(max(topleft.y, topRight.x), max(bottomLeft.z, bottomRight.w));
+    const vec4 quadDepth = vec4(max(max(topleft.x, topleft.y), max(topleft.z, topleft.w)),
+        max(max(topRight.x, topRight.y), max(topRight.z, topRight.w)),
+        max(max(bottomLeft.x, bottomLeft.y), max(bottomLeft.z, bottomLeft.w)),
+        max(max(bottomRight.x, bottomRight.y), max(bottomRight.z, bottomRight.w)));
+    const float separation = 1.37e-5 * params.cameraFovAngleHor *
+                             length(vec2(params.renderSize)) * nearDepth;
+    const float depthclip = nearDepth > 1.0e-5 ?
+        1.0 - dot(clamp(separation / (abs(nearDepth - quadDepth) + 1.19e-7), 0.0, 1.0),
+                  vec4(0.25)) : 0.0;
+    vec2 motion = -texelFetch(InputVelocity, ivec2(InputPos), 0).xy;
+    if (any(isnan(motion)) || any(isinf(motion))) {
+        motion = vec2(0.0);
+    }
+    motion = clamp(motion, -4.0, 4.0);
+
+    vec3 Colorrgb = texelFetch(InputColor, ivec2(InputPos), 0).xyz;
+
+    float ColorMax = max(max(Colorrgb.x, Colorrgb.y), Colorrgb.z) + Exposure_co_rcp;
+    Colorrgb /= vec3(ColorMax);
+
+    vec3 Colorycocg;
+    Colorycocg.x = 0.25 * (Colorrgb.x + 2.0 * Colorrgb.y + Colorrgb.z);
+    Colorycocg.y = clamp(0.5 * Colorrgb.x + 0.5 - 0.5 * Colorrgb.z, 0.0, 1.0);
+    Colorycocg.z = clamp(Colorycocg.x + Colorycocg.y - Colorrgb.x, 0.0, 1.0);
+
+    uint x11 = uint(Colorycocg.x * 2047.5);
+    uint y11 = uint(Colorycocg.y * 2047.5);
+    uint z10 = uint(Colorycocg.z * 1023.5);
+
+    imageStore(YCoCgColor, ivec2(gl_GlobalInvocationID.xy), uvec4(((x11 << 21u) | (y11 << 10u)) | z10));
+
+    vec4 v29 = vec4(motion, depthclip, ColorMax);
+    imageStore(MotionDepthClipAlphaBuffer, ivec2(gl_GlobalInvocationID.xy), v29);
+}

@@ -5,10 +5,12 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -82,6 +84,11 @@
 #include "graphics/gr2port/window.h"
 #include "graphics/gr2port/world.h"
 
+#ifdef __ANDROID__
+#include "android/frame_generation.h"
+#include "graphics/gr2port/vblank.h"
+#endif
+
 namespace Gr2Port::Renderer {
 
 namespace {
@@ -151,6 +158,8 @@ struct Slot {
 #ifdef __ANDROID__
     bool resolution_sample = false;
     bool lower_resolution = false;
+    vk::Semaphore generated_acquired;
+    std::optional<u32> generated_image;
 #endif
     // The frame's image is copied to the snapshot buffer.
     bool snapshot = false;
@@ -175,6 +184,11 @@ struct Stats {
     u32 frames = 0;
     u32 timed = 0;
     u32 failed_presents = 0;
+#ifdef __ANDROID__
+    u32 generated_presents = 0;
+    u32 generated_unavailable = 0;
+    u32 generated_failed = 0;
+#endif
     u32 present_intervals = 0;
     std::chrono::steady_clock::duration present_elapsed{};
     // Render thread time spent recording and submitting, and spent waiting for a frame slot
@@ -309,6 +323,10 @@ private:
     bool adaptive_resolution = false;
     bool scene_lower_resolution = false;
     u32 resolution_samples = 0;
+    Android::FrameGeneration frame_generation;
+    bool generation_ready = false;
+    bool generation_headroom = false;
+    u32 generation_budget_samples = 0;
 #endif
     Image depth;
     // The characters' depth alone, for the ambient occlusion.
@@ -382,6 +400,11 @@ bool Thread::Init() {
         slot.done =
             d.device.createFence({.flags = vk::FenceCreateFlagBits::eSignaled}, nullptr, dl).value;
         slot.acquired = d.device.createSemaphore({}, nullptr, dl).value;
+#ifdef __ANDROID__
+        if (graphics.frame_generation && started.game.frame_rate == 30 && !started.display.hdr) {
+            slot.generated_acquired = d.device.createSemaphore({}, nullptr, dl).value;
+        }
+#endif
     }
     if (d.timestamp_period != 0.0) {
         const vk::QueryPoolCreateInfo info{
@@ -578,7 +601,22 @@ bool Thread::Recreate() {
     // The splash's swapchain stays SDR; the game's takes HDR10 where the settings ask for it.
     const Settings::Display display = Settings::Get().display;
     swapchain->SetHdr(display.hdr);
+#ifdef __ANDROID__
+    const bool generation_requested = graphics.frame_generation && started.game.frame_rate == 30 &&
+                                      !display.hdr && timestamps &&
+                                      std::abs(Vblank::RefreshRate() - 60.0) <= 0.6 &&
+                                      std::ranges::all_of(slots, [](const Slot& slot) {
+                                          return static_cast<bool>(slot.generated_acquired);
+                                      });
+    swapchain->SetFrameGeneration(generation_requested);
+#endif
     needs_swapchain = !swapchain->Create(size.width, size.height);
+#ifdef __ANDROID__
+    if (needs_swapchain && generation_requested) {
+        swapchain->SetFrameGeneration(false);
+        needs_swapchain = !swapchain->Create(size.width, size.height);
+    }
+#endif
     const float paper_white = static_cast<float>(std::max(display.hdr_paper_white_nits, 1u));
     const float white = swapchain->Hdr() ? paper_white / 10000.0f : 0.0f;
     hdr_peak = swapchain->Hdr()
@@ -586,6 +624,18 @@ bool Thread::Recreate() {
                    : 0.0f;
     needs_swapchain = needs_swapchain || !Ui::Resize(swapchain->Format(), white) ||
                       !ImGuiRelay::Resize(swapchain->Format(), white);
+#ifdef __ANDROID__
+    generation_ready = !needs_swapchain && swapchain->FrameGenerationReady() &&
+                       frame_generation.Configure(d, *memory, swapchain->Format(), FramesInFlight);
+    generation_headroom = false;
+    generation_budget_samples = 0;
+    frame_generation.Resize(generation_ready ? scene_extent : vk::Extent2D{});
+    if (graphics.frame_generation && !needs_swapchain) {
+        LOG_INFO(Render_Vulkan, "GR2port: 2x frame generation {}, display {:.2f} Hz, cap {} FPS",
+                 generation_ready ? "ready" : "unavailable", Vblank::RefreshRate(),
+                 started.game.frame_rate);
+    }
+#endif
     if (!needs_swapchain) {
         // The screen's pipelines take the window's format.
         SavePipelineCache(d);
@@ -670,7 +720,8 @@ bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
         return false;
     }
     Upscaler::SetInputs(depth.image, depth.view, Velocity::MotionImage(), Velocity::MotionView());
-    if (!Look::Resize(extent, lower_resolution ? extent : output, Ui::TargetFormat, depth.view) ||
+    const vk::Extent2D picture = lower_resolution && !Upscaler::Active() ? extent : output;
+    if (!Look::Resize(extent, picture, Ui::TargetFormat, depth.view) ||
         !ShadowTrace::Resize(extent, depth.view) ||
         !MotionBlur::Resize(extent, Velocity::View(), depth.view, character_depth.view,
                             Look::SceneImage(), Look::SceneView()) ||
@@ -687,6 +738,9 @@ bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
     render_extent = extent;
 #ifdef __ANDROID__
     scene_lower_resolution = lower_resolution;
+    if (generation_ready) {
+        frame_generation.Resize(output);
+    }
     if (switching) {
         const std::chrono::duration<double, std::milli> elapsed =
             std::chrono::steady_clock::now() - resize_started;
@@ -795,9 +849,17 @@ void Thread::ReadTimes(u32 slot_index) {
     if (result == vk::Result::eSuccess && std::ranges::is_sorted(ticks)) {
         const double ms = d.timestamp_period * 1e-6;
 #ifdef __ANDROID__
+        const double gpu_ms = static_cast<double>(ticks.back() - ticks.front()) * ms;
+        if (generation_ready && slot.resolution_sample) {
+            const bool change = generation_headroom ? gpu_ms > 32.5 : gpu_ms < 29.5;
+            generation_budget_samples = change ? generation_budget_samples + 1 : 0;
+            if (generation_budget_samples >= (generation_headroom ? 2u : 8u)) {
+                generation_headroom = !generation_headroom;
+                generation_budget_samples = 0;
+            }
+        }
         if (adaptive_resolution && slot.resolution_sample &&
             slot.lower_resolution == g_lower_resolution.load(std::memory_order_relaxed)) {
-            const double gpu_ms = static_cast<double>(ticks.back() - ticks.front()) * ms;
             const double budget = 1000.0 / std::max(started.game.frame_rate, 1u);
             const bool lower = slot.lower_resolution;
             const bool change = lower ? gpu_ms < 0.69 * budget : gpu_ms > 0.96 * budget;
@@ -1180,8 +1242,12 @@ void Thread::RecordWorld(vk::CommandBuffer cmd, u32 slot_index, const Scene::Hea
         }
     }
     PassTimes::Mark(cmd, PassTimes::Pass::Occlusion);
-    if (graphics.antialiasing || graphics.motion_blur != Settings::Quality::Off ||
-        Upscaler::Active()) {
+    bool needs_motion = graphics.antialiasing || graphics.motion_blur != Settings::Quality::Off ||
+                        Upscaler::Active();
+#ifdef __ANDROID__
+    needs_motion = needs_motion || (generation_ready && generation_headroom);
+#endif
+    if (needs_motion) {
         DeviceLost::Mark(d, cmd, DeviceLost::Pass::Velocity);
         Velocity::Record(cmd, drawn, packet.address);
     }
@@ -1341,7 +1407,8 @@ void Thread::RecordWorld(vk::CommandBuffer cmd, u32 slot_index, const Scene::Hea
     // The effects in front test against the depth, and the fog and the bloom read it.
     depth_barrier(vk::ImageLayout::eDepthStencilAttachmentOptimal,
                   vk::ImageLayout::eDepthStencilReadOnlyOptimal, depth_tests, depth_writes,
-                  depth_tests | vk::PipelineStageFlagBits2::eFragmentShader,
+                  depth_tests | vk::PipelineStageFlagBits2::eFragmentShader |
+                      vk::PipelineStageFlagBits2::eComputeShader,
                   vk::AccessFlagBits2::eDepthStencilAttachmentRead |
                       vk::AccessFlagBits2::eShaderSampledRead);
     if (drawn) {
@@ -1445,6 +1512,10 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
     LogScene(header, packet);
     const u64 offset = u64{packet.slot} * SceneRing::SlotBytes();
     Ui::Prepare(cmd, header, packet.data, frame);
+#ifdef __ANDROID__
+    slot.generated_image.reset();
+    const Image* picture_for_generation = nullptr;
+#endif
     Textures::Refresh(cmd, frame,
                       std::span{header.dynamic}.first(
                           std::min(header.dynamic_textures, Scene::MaxDynamicTextures)));
@@ -1468,6 +1539,25 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
         if (world.width != 0) {
             Look::RecordComposite(cmd, packet.address, world, Ui::WorldGain() ? hdr_peak : 0.0f);
             Ui::EndWorld(cmd);
+#ifdef __ANDROID__
+            if (generation_ready && generation_headroom && frame_generation.Matches(world) &&
+                std::abs(Vblank::RefreshRate() - 60.0) <= 0.6 && header.draws != 0 &&
+                header.indices <= MaxFrameIndices() && header.ui.world == header.ui.picture &&
+                header.ui.copy == 0 && header.ui.photo == 0) {
+                picture_for_generation = Ui::TargetImage(header, header.ui.picture);
+                const bool interpolate = frame_generation.Eligible(header, packet.data);
+                frame_generation.Capture(cmd, *picture_for_generation);
+                if (interpolate) {
+                    u32 generated_index = 0;
+                    if (swapchain->TryAcquire(slot.generated_acquired, generated_index,
+                                              needs_swapchain)) {
+                        slot.generated_image = generated_index;
+                    } else {
+                        ++stats.generated_unavailable;
+                    }
+                }
+            }
+#endif
         }
         PassTimes::Mark(cmd, PassTimes::Pass::Composite);
     } else if (timestamps) {
@@ -1477,6 +1567,11 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
                                 Timestamps * slot_index + t, dl);
         }
     }
+#ifdef __ANDROID__
+    if (!picture_for_generation) {
+        frame_generation.Reset();
+    }
+#endif
     DeviceLost::Mark(d, cmd, DeviceLost::Pass::Ui);
     Ui::Record(cmd, header, packet.data, packet.address, scene_ring.buffer, offset);
     Photo::Record(*memory, cmd, header, slot_index);
@@ -1504,9 +1599,20 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
                         .colorAttachmentCount = 1,
                         .pColorAttachments = &picture},
                        dl);
-    Ui::RecordPresent(cmd, header, swapchain->Extent(), graphics.upscale_sharpening);
+    Ui::RecordPresent(cmd, header, swapchain->Extent(),
+                      Upscaler::Active() ? 0 : graphics.upscale_sharpening);
     ImGuiRelay::Record(cmd, swapchain->Extent());
     cmd.endRendering(dl);
+#ifdef __ANDROID__
+    if (slot.generated_image) {
+        const u32 generated = *slot.generated_image;
+        frame_generation.Record(cmd, slot_index, *picture_for_generation,
+                                swapchain->Image(generated), swapchain->View(generated),
+                                swapchain->Extent(),
+                                Ui::PresentArea(picture_for_generation->extent, swapchain->Extent()),
+                                Upscaler::Active() ? 0 : graphics.upscale_sharpening);
+    }
+#endif
     if (snapshot_wanted) {
         snapshot_wanted = false;
         if (header.ui.only == 0) {
@@ -1699,22 +1805,32 @@ void Thread::Frame(const SceneRing::Packet& packet) {
     Record(slot, index, packet, header);
     slot.scene = packet.slot;
 
-    const vk::SemaphoreSubmitInfo wait{
-        .semaphore = slot.acquired,
-        .stageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-    };
-    const vk::SemaphoreSubmitInfo signal{
-        .semaphore = swapchain->Rendered(index),
-        .stageMask = vk::PipelineStageFlagBits2::eAllCommands,
-    };
+    std::array<vk::SemaphoreSubmitInfo, 2> waits{{
+        {.semaphore = slot.acquired, .stageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput},
+        {},
+    }};
+    std::array<vk::SemaphoreSubmitInfo, 2> signals{{
+        {.semaphore = swapchain->Rendered(index), .stageMask = vk::PipelineStageFlagBits2::eAllCommands},
+        {},
+    }};
+    u32 image_count = 1;
+#ifdef __ANDROID__
+    if (slot.generated_image) {
+        waits[1] = {.semaphore = slot.generated_acquired,
+                    .stageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput};
+        signals[1] = {.semaphore = swapchain->Rendered(*slot.generated_image),
+                      .stageMask = vk::PipelineStageFlagBits2::eAllCommands};
+        image_count = 2;
+    }
+#endif
     const vk::CommandBufferSubmitInfo commands{.commandBuffer = slot.commands};
     const vk::SubmitInfo2 submit{
-        .waitSemaphoreInfoCount = 1,
-        .pWaitSemaphoreInfos = &wait,
+        .waitSemaphoreInfoCount = image_count,
+        .pWaitSemaphoreInfos = waits.data(),
         .commandBufferInfoCount = 1,
         .pCommandBufferInfos = &commands,
-        .signalSemaphoreInfoCount = 1,
-        .pSignalSemaphoreInfos = &signal,
+        .signalSemaphoreInfoCount = image_count,
+        .pSignalSemaphoreInfos = signals.data(),
     };
     if (Catcher::On) {
         Catcher::Enter(Catcher::Call::Submit);
@@ -1749,6 +1865,16 @@ void Thread::Frame(const SceneRing::Packet& packet) {
     }
     last_present = presenting;
     stats.frames++;
+#ifdef __ANDROID__
+    if (slot.generated_image) {
+        if (swapchain->Present(*slot.generated_image)) {
+            ++stats.generated_presents;
+        } else {
+            ++stats.generated_failed;
+            needs_swapchain = true;
+        }
+    }
+#endif
     if (!swapchain->Present(index)) {
         ++stats.failed_presents;
         needs_swapchain = true;
@@ -1760,6 +1886,14 @@ void Thread::Report() {
     Particles::ReportDrawProfile();
     const auto now = std::chrono::steady_clock::now();
     const double report_seconds = std::chrono::duration<double>(now - stats.start).count();
+#ifdef __ANDROID__
+    if (generation_ready) {
+        LOG_INFO(Render_Vulkan,
+                 "GR2port frame generation: {} generated presents ({:.1f}/s), {} without a spare image, {} failed, GPU headroom {}",
+                 stats.generated_presents, stats.generated_presents / report_seconds,
+                 stats.generated_unavailable, stats.generated_failed, generation_headroom);
+    }
+#endif
     const double seconds = stats.present_intervals == stats.frames
                                ? std::chrono::duration<double>(stats.present_elapsed).count()
                                : report_seconds;

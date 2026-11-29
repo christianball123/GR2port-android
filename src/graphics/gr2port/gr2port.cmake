@@ -196,7 +196,9 @@ target_sources(gr2port PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/world.h)
 
 if (ANDROID)
-    target_sources(gr2port PRIVATE ${PROJECT_SOURCE_DIR}/android/upscaler_off.cpp)
+    target_sources(gr2port PRIVATE
+        ${PROJECT_SOURCE_DIR}/android/frame_generation.cpp
+        ${PROJECT_SOURCE_DIR}/android/upscaler.cpp)
 else()
     target_sources(gr2port PRIVATE ${CMAKE_CURRENT_LIST_DIR}/upscaler.cpp)
 endif()
@@ -260,6 +262,11 @@ gr2port_add_shader(particle_half.frag particle_half_frag)
 gr2port_add_shader(particle_half.frag particle_half_composite_frag -DHALF_COMPOSITE=1)
 gr2port_add_shader(antialias_off.comp antialias_off_comp)
 gr2port_add_shader(upscale_sharpen.comp upscale_sharpen_comp)
+if (ANDROID)
+    gr2port_add_shader(gsr2_convert.comp gsr2_convert_comp)
+    gr2port_add_shader(gsr2_upscale.comp gsr2_upscale_comp)
+    gr2port_add_shader(frame_generation.frag frame_generation_frag)
+endif()
 gr2port_add_shader(collision_backup.comp collision_backup_comp)
 gr2port_add_shader(exposure.comp exposure_comp)
 gr2port_add_shader(composite.frag composite_frag)

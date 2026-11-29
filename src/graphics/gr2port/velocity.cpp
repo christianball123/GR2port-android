@@ -10,6 +10,10 @@
 #include "graphics/gr2port/upscaler.h"
 #include "graphics/gr2port/velocity.h"
 
+#ifdef __ANDROID__
+#include "graphics/gr2port/settings.h"
+#endif
+
 namespace Gr2Port::Velocity {
 
 namespace {
@@ -75,6 +79,12 @@ bool Start(const Device& device, Memory& memory) {
     g_set = sets[0];
     const std::array set_layouts{g_layout};
     g_upscaler_motion = Upscaler::Active();
+#ifdef __ANDROID__
+    const auto settings = Settings::Get();
+    g_upscaler_motion = g_upscaler_motion ||
+                        (settings.graphics.frame_generation && settings.game.frame_rate == 30 &&
+                         !settings.display.hdr);
+#endif
     const vk::Bool32 upscaler_motion = g_upscaler_motion;
     const vk::SpecializationMapEntry entry{
         .constantID = 0, .offset = 0, .size = sizeof(vk::Bool32)};
@@ -179,8 +189,13 @@ void Record(vk::CommandBuffer cmd, bool drawn, u64 packet_address) {
     cmd.dispatch((g_image.extent.width + GroupPixels - 1) / GroupPixels,
                  (g_image.extent.height + GroupPixels - 1) / GroupPixels, 1, dl);
     for (const vk::Image image : {g_image.image, g_motion.image}) {
+#ifdef __ANDROID__
+        constexpr auto Readers = Compute | vk::PipelineStageFlagBits2::eFragmentShader;
+#else
+        constexpr auto Readers = Compute;
+#endif
         ImageBarrier(*g_device, cmd, image, vk::ImageLayout::eGeneral, vk::ImageLayout::eGeneral,
-                     Compute, vk::AccessFlagBits2::eShaderStorageWrite, Compute, Read);
+                     Compute, vk::AccessFlagBits2::eShaderStorageWrite, Readers, Read);
     }
 }
 
