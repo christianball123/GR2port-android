@@ -1407,6 +1407,30 @@ std::unique_ptr<IFile> WrapArchive(std::string_view guest_path, std::unique_ptr<
     return std::make_unique<OverlayFile>(std::move(file), std::move(overlay));
 }
 
+std::optional<std::vector<u8>> ReadGameResource(std::string_view path) {
+    auto* mounts = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    const std::string member = NormalizeMemberPath(path);
+    if (auto loose = mounts->ReadFile(std::string("/app0/") + std::string(path))) {
+        return loose;
+    }
+    for (const char* name : {"Gravite2_Patch_Chunk1.psarc", "Gravite2_Patch_Chunk0.psarc",
+                             "Gravite2_Chunk1.psarc", "Gravite2_Chunk0.psarc"}) {
+        Archive archive;
+        archive.name = name;
+        archive.owned = mounts->Open(std::string("/app0/") + name, false);
+        archive.file = archive.owned.get();
+        if (!archive.file) continue;
+        archive.entries.emplace(member, 0);
+        if (!IndexArchive(archive)) continue;
+        const u64 index = archive.entries.at(member);
+        if (index == 0) continue;
+        const auto entry = ReadEntry(archive.toc_bytes, index);
+        if (entry.length > 64 * 1024 * 1024) return std::nullopt;
+        return ReadMember(*archive.file, archive.toc, archive.toc_bytes, entry);
+    }
+    return std::nullopt;
+}
+
 void FixArchiveStat(std::string_view guest_path, FileStat& stat) {
     const auto name = ArchiveName(guest_path);
     if (!name || !HasArchive(ActivePacks(), *name)) {

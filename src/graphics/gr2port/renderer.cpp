@@ -2213,6 +2213,9 @@ Settings::Values Live(const Settings::Values& started, const Settings::Values& w
     to.hud_health_bar = from.hud_health_bar;
     to.hud_crosshair = from.hud_crosshair;
     live.display.vsync = wanted.display.vsync;
+#ifdef __ANDROID__
+    live.display.second_screen_companion = wanted.display.second_screen_companion;
+#endif
     // The window takes these at once; Window::Apply shows them.
     live.display.fullscreen = wanted.display.fullscreen;
     live.display.exclusive = wanted.display.exclusive;

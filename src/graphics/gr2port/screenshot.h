@@ -4,6 +4,11 @@
 #pragma once
 
 #include "common/types.h"
+
+#ifdef __ANDROID__
+#include <optional>
+#include <vector>
+#endif
 #include "graphics/gr2port/memory.h"
 #include "graphics/gr2port/scene.h"
 
@@ -17,6 +22,18 @@ void Install();
 
 /// Any thread: asks for a screenshot of the next frame the renderer draws, and for its shutter.
 void Request();
+
+#ifdef __ANDROID__
+struct Preview {
+    u32 width;
+    u32 height;
+    std::vector<u8> rgba;
+};
+
+// Requests a single readback without saving a screenshot or playing a sound.
+u64 RequestPreview();
+std::optional<Preview> TakePreview(u64 request);
+#endif
 
 /// On the game's main thread, at each pad read: plays the shutter of a screenshot asked for.
 void PlayShutter();

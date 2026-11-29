@@ -4,6 +4,9 @@
 #pragma once
 
 #include <cstddef>
+#ifdef __ANDROID__
+#include <string>
+#endif
 
 #include "common/types.h"
 
@@ -18,5 +21,30 @@ namespace Gr2Port::PlayerControl {
 
 /// Observes the player's controls.
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
+
+#ifdef __ANDROID__
+struct Metrics {
+    float health = -1.0f;
+    float health_max = -1.0f;
+    float gravity = -1.0f;
+    float special = -1.0f;
+    float special_max = -1.0f;
+    int gems = -1;
+    bool position_valid = false;
+    bool background_position_valid = false;
+    std::string area, background;
+    float x = 0, y = 0, z = 0;
+    float background_x = 0, background_z = 0;
+};
+
+Metrics ReadMetrics();
+struct Journal {
+    std::string data;
+    bool live = false;
+};
+
+Journal ReadJournal();
+void SetCompanionActive(bool active);
+#endif
 
 } // namespace Gr2Port::PlayerControl

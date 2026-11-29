@@ -208,6 +208,14 @@ u32 ControlType() {
     return g_type.load();
 }
 
+s32 ObservedStyle() {
+    return g_style.load();
+}
+
+bool HasObservedStyle() {
+    return ObservedStyle() >= 0;
+}
+
 void SetGameState(u32 type, Style style) {
     if (type < TypeCount) {
         g_type.store(type);

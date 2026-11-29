@@ -5,8 +5,10 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "core/file_sys/ifile.h"
 
@@ -17,6 +19,9 @@
 // member data appended after the original bytes. A pack may also replace bytes of the game's
 // executable that its members depend on.
 namespace PromptPacks {
+
+/// Read a game resource from the mounted loose files or PSARC archives.
+std::optional<std::vector<u8>> ReadGameResource(std::string_view path);
 
 /// Applies the code patches of the active packs to the loaded executable. A pack whose code does
 /// not match is not applied at all. Runs once the executable is loaded, before its code is decoded

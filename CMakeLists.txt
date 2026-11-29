@@ -1121,7 +1121,8 @@ if(NOT ENABLE_TESTS)
 
 if (ANDROID)
     add_library(gr2port SHARED)
-    target_sources(gr2port PRIVATE android/app/renderer_smoke.cpp)
+    target_sources(gr2port PRIVATE android/app/renderer_smoke.cpp
+                                   android/app/companion_jni.cpp)
     set(GR2_ANDROID_ADRENOTOOLS_DIR "" CACHE PATH "Optional libadrenotools checkout")
     if (GR2_ANDROID_ADRENOTOOLS_DIR)
         add_subdirectory("${GR2_ANDROID_ADRENOTOOLS_DIR}" adrenotools EXCLUDE_FROM_ALL)

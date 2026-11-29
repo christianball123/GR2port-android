@@ -5,6 +5,7 @@
 #include <chrono>
 #include <ctime>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -68,6 +69,16 @@ Buffer g_buffer;
 u32 g_slot = NoSlot;
 vk::Extent2D g_extent;
 u64 g_taken = 0;
+
+#ifdef __ANDROID__
+std::atomic<u64> g_preview_sequence{0};
+std::atomic<u64> g_preview_requested{0};
+std::mutex g_preview_mutex;
+std::optional<Preview> g_preview;
+u64 g_preview_ready = 0;
+u64 g_preview_inflight = 0;
+bool g_save_inflight = false;
+#endif
 
 // The game's serial, the local time to the millisecond and the screenshot's number in this run.
 std::filesystem::path NextPath() {
@@ -134,6 +145,22 @@ void Request() {
     g_shutter.store(g_shutter_ready.load(std::memory_order_relaxed), std::memory_order_relaxed);
 }
 
+#ifdef __ANDROID__
+u64 RequestPreview() {
+    const u64 id = ++g_preview_sequence;
+    g_preview_requested.store(id);
+    return id;
+}
+
+std::optional<Preview> TakePreview(u64 request) {
+    std::scoped_lock lock(g_preview_mutex);
+    if (g_preview_ready != request || !g_preview) {
+        return std::nullopt;
+    }
+    return std::exchange(g_preview, std::nullopt);
+}
+#endif
+
 void PlayShutter() {
     if (!g_shutter.load(std::memory_order_relaxed) ||
         !g_shutter.exchange(false, std::memory_order_relaxed) ||
@@ -158,9 +185,20 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     }
     const vk::Extent2D extent = Ui::TargetExtent(header.ui.picture);
     const u64 bytes = u64{extent.width} * extent.height * PixelBytes;
-    if (bytes == 0 || !g_requested.exchange(false, std::memory_order_relaxed)) {
+    if (bytes == 0) {
         return;
     }
+    const bool save = g_requested.exchange(false, std::memory_order_relaxed);
+#ifdef __ANDROID__
+    const u64 preview = g_preview_requested.exchange(0);
+    if (!save && !preview) {
+        return;
+    }
+#else
+    if (!save) {
+        return;
+    }
+#endif
     if (g_buffer.size < bytes) {
         memory.Destroy(g_buffer);
         g_buffer =
@@ -174,6 +212,10 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     Ui::CopyTarget(cmd, header.ui.picture, g_buffer.buffer);
     g_slot = slot;
     g_extent = extent;
+#ifdef __ANDROID__
+    g_save_inflight = save;
+    g_preview_inflight = preview;
+#endif
 }
 
 void Collect(u32 slot) {
@@ -181,9 +223,20 @@ void Collect(u32 slot) {
         return;
     }
     g_slot = NoSlot;
-    Save(std::vector<u8>(g_buffer.mapped,
-                         g_buffer.mapped + u64{g_extent.width} * g_extent.height * PixelBytes),
-         g_extent, NextPath());
+    auto* end = g_buffer.mapped + u64{g_extent.width} * g_extent.height * PixelBytes;
+#ifdef __ANDROID__
+    if (g_preview_inflight != 0) {
+        Preview frame{g_extent.width, g_extent.height, std::vector<u8>(g_buffer.mapped, end)};
+        std::scoped_lock lock(g_preview_mutex);
+        g_preview = std::move(frame);
+        g_preview_ready = g_preview_inflight;
+        g_preview_inflight = 0;
+    }
+    if (!g_save_inflight) {
+        return;
+    }
+#endif
+    Save(std::vector<u8>(g_buffer.mapped, end), g_extent, NextPath());
 }
 
 } // namespace Gr2Port::Screenshot

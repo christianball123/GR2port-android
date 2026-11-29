@@ -234,6 +234,9 @@ Values FromJson(const json& root) {
     mouse.panther_camera =
         std::min<u32>(ReadU32(section, "panther_camera_sensitivity", mouse.panther_camera), 200);
     Display& display = values.display;
+#ifdef __ANDROID__
+    display.second_screen_companion = ReadBool(section, "second_screen_companion", true);
+#endif
     display.fullscreen = ReadBool(section, "fullscreen", display.fullscreen);
     display.exclusive = ReadBool(section, "exclusive_fullscreen", display.exclusive);
     if (const auto monitor = section.find("monitor");
@@ -274,6 +277,9 @@ json ToJson(const Values& values) {
     }
     return json{
         {"fullscreen", display.fullscreen},
+#ifdef __ANDROID__
+        {"second_screen_companion", display.second_screen_companion},
+#endif
         {"exclusive_fullscreen", display.exclusive},
         {"monitor",
          display.monitor ? json::array({display.monitor->x, display.monitor->y}) : json(nullptr)},

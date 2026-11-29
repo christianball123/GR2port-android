@@ -52,6 +52,9 @@ const Function* Find(std::string_view name);
 /// Any thread: the control type the game uses, 0 to 4 for Type A to Type E.
 u32 ControlType();
 
+s32 ObservedStyle();
+bool HasObservedStyle();
+
 /// The player's control, each frame: the control type and the player's gravity style.
 void SetGameState(u32 type, Style style);
 

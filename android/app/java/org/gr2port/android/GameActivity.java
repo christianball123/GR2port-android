@@ -5,12 +5,107 @@ package org.gr2port.android;
 
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.hardware.display.DisplayManager;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Process;
+import android.view.Display;
+import android.view.WindowManager;
 import java.io.File;
 import org.libsdl.app.SDLActivity;
 
 public final class GameActivity extends SDLActivity {
     private boolean restarting;
+    private boolean started;
+    private DisplayManager displays;
+    private CompanionPresentation companion;
+    private final Handler companionHandler = new Handler(Looper.getMainLooper());
+    private static native boolean nativeCompanionEnabled();
+
+    private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int id) { updateCompanion(); }
+        @Override public void onDisplayChanged(int id) { updateCompanion(); }
+        @Override public void onDisplayRemoved(int id) { updateCompanion(); }
+    };
+
+    private final Runnable companionPoll = new Runnable() {
+        @Override public void run() {
+            if (!started) return;
+            updateCompanion();
+            companionHandler.postDelayed(this, 500);
+        }
+    };
+
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        displays = getSystemService(DisplayManager.class);
+        if (displays != null) displays.registerDisplayListener(displayListener, companionHandler);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        started = true;
+        companionHandler.post(companionPoll);
+    }
+
+    @Override protected void onStop() {
+        started = false;
+        companionHandler.removeCallbacks(companionPoll);
+        closeCompanion();
+        super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        started = false;
+        companionHandler.removeCallbacks(companionPoll);
+        if (displays != null) displays.unregisterDisplayListener(displayListener);
+        closeCompanion();
+        super.onDestroy();
+    }
+
+    private void closeCompanion() {
+        if (companion != null) {
+            companion.dismiss();
+            companion = null;
+        }
+    }
+
+    private void updateCompanion() {
+        if (!started || displays == null || isFinishing() || restarting) return;
+        Display target = null;
+        int mainId = getDisplay() == null ? Display.DEFAULT_DISPLAY : getDisplay().getDisplayId();
+        for (Display display : displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
+            if (display.getDisplayId() == mainId || !display.isValid() ||
+                    display.getState() != Display.STATE_ON ||
+                    (display.getFlags() & Display.FLAG_PRIVATE) != 0) continue;
+            Display.Mode mode = display.getMode();
+            if (Math.max(mode.getPhysicalWidth(), mode.getPhysicalHeight()) == 1240 &&
+                    Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) == 1080) {
+                target = display;
+                break;
+            }
+        }
+        boolean enabled = false;
+        if (target != null) {
+            try {
+                enabled = nativeCompanionEnabled();
+            } catch (UnsatisfiedLinkError ignored) { }
+        }
+        if (!enabled) {
+            closeCompanion();
+            return;
+        }
+        if (companion != null && companion.isShowing() &&
+                companion.getDisplay().getDisplayId() == target.getDisplayId()) return;
+        closeCompanion();
+        try {
+            companion = new CompanionPresentation(this, target);
+            companion.show();
+        } catch (WindowManager.InvalidDisplayException unavailable) {
+            closeCompanion();
+        }
+    }
 
     public void requestRestart() {
         runOnUiThread(() -> {

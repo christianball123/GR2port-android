@@ -668,6 +668,11 @@ const auto Table = std::to_array<Setting>({
      [](Values& values, int choice) {
          values.game.render_size = std::string(GamePatches::RenderSizes[choice].name);
      }},
+#ifdef __ANDROID__
+    {"Second Screen Companion", &SwitchNames,
+     [](const Values& values) { return values.display.second_screen_companion ? 0 : 1; },
+     [](Values& values, int choice) { values.display.second_screen_companion = choice == 0; }},
+#endif
     {"Display Mode",
      [](const Values&) { return Choices({"Windowed", "Fullscreen", "Exclusive Fullscreen"}); },
      [](const Values& values) {
@@ -1212,6 +1217,9 @@ void CopyPage(const Values& values, Values& stored) {
     stored.game.render_size = values.game.render_size;
     stored.game.frame_rate = values.game.frame_rate;
     stored.display.vsync = values.display.vsync;
+#ifdef __ANDROID__
+    stored.display.second_screen_companion = values.display.second_screen_companion;
+#endif
     stored.display.fullscreen = values.display.fullscreen;
     stored.display.exclusive = values.display.exclusive;
     stored.display.width = values.display.width;

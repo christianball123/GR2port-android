@@ -28,6 +28,9 @@ struct Point {
 };
 
 struct Display {
+#ifdef __ANDROID__
+    bool second_screen_companion{true};
+#endif
     bool fullscreen{false};
     /// With fullscreen, switches the monitor to width x height at refresh_rate.
     bool exclusive{false};
