@@ -19,7 +19,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 - **Graphics settings before you play.** Pick a mobile preset, change resolution and detail, or turn on the FPS counter from the launcher. The title and in-game System menus also offer graphics settings.
 - **Adaptive resolution and Snapdragon GSR 2.** Choose between extra headroom in crowded scenes and higher detail. Experimental 2× frame generation is available with a 30 FPS cap and a 60 Hz SDR display.
 - **Gamepad and motion controls.** Play with the Thor's built-in controller in Xbox mode or connect a gamepad. GR2port can use the device's gyro and accelerometer when the controller has no gyro.
-- **Second Screen Companion.** The Thor's lower display can show the map, mission information, and touch shortcuts. The companion is on by default and can be toggled during gameplay under **Graphics Settings → Graphics → Second Screen Companion**. [Companion preview](#ayn-thor-second-screen-companion)
+- **Second Screen Companion.** The Thor's lower display can show the map, mission information, and touch shortcuts. The companion is on by default. During gameplay, tap the top screen with four fingers or use **Graphics Settings → Graphics → Second Screen Companion** to toggle it. [Companion preview](#ayn-thor-second-screen-companion)
 
 FEXCore runs the game's x86-64 code on ARM64. Android shares the native Vulkan renderer with the Windows and Linux port. [Desktop GR2port](https://github.com/junminlee2004/GR2port)
 

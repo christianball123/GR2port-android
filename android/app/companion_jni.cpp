@@ -134,6 +134,17 @@ Java_org_gr2port_android_GameActivity_nativeCompanionEnabled(JNIEnv*, jclass) {
            Gr2Port::Settings::Get().display.second_screen_companion;
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_gr2port_android_GameActivity_nativeToggleCompanion(JNIEnv*, jclass) {
+    if (!Input::GameFunctions::HasObservedStyle()) {
+        return false;
+    }
+    Gr2Port::Settings::Update([](Gr2Port::Settings::Values& values) {
+        values.display.second_screen_companion = !values.display.second_screen_companion;
+    });
+    return true;
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeState(JNIEnv*, jclass) {
     const int style = Input::GameFunctions::ObservedStyle();

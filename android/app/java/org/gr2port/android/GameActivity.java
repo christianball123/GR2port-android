@@ -11,6 +11,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.view.Display;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import java.io.File;
 import org.libsdl.app.SDLActivity;
@@ -20,8 +22,10 @@ public final class GameActivity extends SDLActivity {
     private boolean started;
     private DisplayManager displays;
     private CompanionPresentation companion;
+    private final FourFingerTap companionTap = new FourFingerTap();
     private final Handler companionHandler = new Handler(Looper.getMainLooper());
     private static native boolean nativeCompanionEnabled();
+    private static native boolean nativeToggleCompanion();
 
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int id) { updateCompanion(); }
@@ -71,9 +75,8 @@ public final class GameActivity extends SDLActivity {
         }
     }
 
-    private void updateCompanion() {
-        if (!started || displays == null || isFinishing() || restarting) return;
-        Display target = null;
+    private Display findCompanionDisplay() {
+        if (displays == null) return null;
         int mainId = getDisplay() == null ? Display.DEFAULT_DISPLAY : getDisplay().getDisplayId();
         for (Display display : displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
             if (display.getDisplayId() == mainId || !display.isValid() ||
@@ -82,10 +85,43 @@ public final class GameActivity extends SDLActivity {
             Display.Mode mode = display.getMode();
             if (Math.max(mode.getPhysicalWidth(), mode.getPhysicalHeight()) == 1240 &&
                     Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) == 1080) {
-                target = display;
-                break;
+                return display;
             }
         }
+        return null;
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        Display main = getDisplay();
+        boolean canStart = event.getActionMasked() == MotionEvent.ACTION_DOWN && started &&
+                !restarting && !isFinishing() && main != null &&
+                main.getDisplayId() == Display.DEFAULT_DISPLAY && findCompanionDisplay() != null;
+        float slop = ViewConfiguration.get(this).getScaledTouchSlop();
+        switch (companionTap.onTouch(event, slop, canStart)) {
+            case PASS:
+                return super.dispatchTouchEvent(event);
+            case CAPTURE:
+                MotionEvent cancel = MotionEvent.obtainNoHistory(event);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(cancel);
+                cancel.recycle();
+                return true;
+            case TOGGLE:
+                if (started && !restarting && !isFinishing() && findCompanionDisplay() != null) {
+                    try {
+                        if (nativeToggleCompanion()) updateCompanion();
+                    } catch (UnsatisfiedLinkError ignored) { }
+                }
+                return true;
+            case CONSUME:
+                return true;
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    private void updateCompanion() {
+        if (!started || displays == null || isFinishing() || restarting) return;
+        Display target = findCompanionDisplay();
         boolean enabled = false;
         if (target != null) {
             try {

@@ -1216,7 +1216,8 @@ void Change(int step, bool wrap) {
 }
 
 // The fields the page changes, from values into stored, and the preset they match.
-void CopyPage(const Values& values, Values& stored) {
+void CopyPage(const Values& values, [[maybe_unused]] const Settings::Display& opened,
+              Values& stored) {
     const bool pass_times = stored.graphics.pass_times;
     stored.graphics = values.graphics;
     stored.graphics.pass_times = pass_times;
@@ -1225,7 +1226,9 @@ void CopyPage(const Values& values, Values& stored) {
     stored.game.frame_rate = values.game.frame_rate;
     stored.display.vsync = values.display.vsync;
 #ifdef __ANDROID__
-    stored.display.second_screen_companion = values.display.second_screen_companion;
+    if (values.display.second_screen_companion != opened.second_screen_companion) {
+        stored.display.second_screen_companion = values.display.second_screen_companion;
+    }
     stored.display.fps_counter = values.display.fps_counter;
 #endif
     stored.display.fullscreen = values.display.fullscreen;
@@ -1240,10 +1243,10 @@ bool Differ(const Values& a, const Values& b) {
         Table, [&](const Setting& setting) { return setting.get(a) != setting.get(b); });
 }
 
-bool SavePage(const Values& values, u64 number) {
+bool SavePage(const Values& values, const Settings::Display& opened, u64 number) {
     std::scoped_lock lock{g_save_mutex};
     if (g_saves.load() != number ||
-        !Settings::Update([&](Values& stored) { CopyPage(values, stored); })) {
+        !Settings::Update([&](Values& stored) { CopyPage(values, opened, stored); })) {
         return false;
     }
     LOG_INFO(Render_Vulkan, "GR2port: the graphics settings are saved");
@@ -1256,7 +1259,9 @@ bool SavePage(const Values& values, u64 number) {
 
 void Save(const Values& values) {
     const u64 number = g_saves.fetch_add(1) + 1;
-    std::thread([values, number] { SavePage(values, number); }).detach();
+    std::thread([values, opened = g_opened.display, number] {
+        SavePage(values, opened, number);
+    }).detach();
 }
 
 // Whether a setting changed in this visit to a choice the renderer does not take while the game
@@ -1298,7 +1303,7 @@ bool SaveAndNotify([[maybe_unused]] bool in_game) {
     }
 #ifdef __ANDROID__
     g_can_restart = false;
-    if (!SavePage(g_values, g_saves.fetch_add(1) + 1)) {
+    if (!SavePage(g_values, g_opened.display, g_saves.fetch_add(1) + 1)) {
         OpenDialog(SaveErrorKey, 0, -1);
         return true;
     }
