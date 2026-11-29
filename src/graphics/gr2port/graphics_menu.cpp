@@ -32,6 +32,10 @@
 #include "graphics/gr2port/ui_capture.h"
 #include "graphics/gr2port/window.h"
 
+#ifdef __ANDROID__
+#include "android/app/restart.h"
+#endif
+
 namespace Gr2Port::GraphicsMenu {
 
 namespace {
@@ -241,6 +245,28 @@ constexpr std::string_view BlankPrefix = "gr2port_gfx_blank_";
 
 constexpr char Title[] = "Graphics Settings";
 constexpr char Notice[] = "Some changes take effect the next time the game starts.";
+
+#ifdef __ANDROID__
+// FUN_01246020 constructs the native dialog's skinned buttons from their text keys.
+constexpr Hooks::Entry MakeDialogButton{0x1246020, 6, Hooks::FramePrologue};
+constexpr VAddr MeasureText = 0x150cbd0;
+constexpr char PauseNoticeKey[] = "gr2port_gfx_restart_pause";
+constexpr char SaveErrorKey[] = "gr2port_gfx_save_error";
+constexpr char RestartNowKey[] = "gr2port_gfx_restart_now";
+constexpr char RestartNowSelectedKey[] = "gr2port_gfx_restart_now_selected";
+constexpr char LaterKey[] = "gr2port_gfx_restart_later";
+constexpr char LaterSelectedKey[] = "gr2port_gfx_restart_later_selected";
+using DialogButtonFunction = void PS4_SYSV_ABI (*)(float limit, float width, u64 button,
+                                                  u64 request, const char* asset, const char* key,
+                                                  const char* selected, const char* plain_slot,
+                                                  const char* selected_slot);
+using MeasureTextFunction = void PS4_SYSV_ABI (*)(float* width, float* height, u64 style,
+                                                  const char* key);
+DialogButtonFunction g_make_dialog_button = nullptr;
+thread_local bool g_opening_restart_notice = false;
+thread_local float g_restart_button_width = 0.0f;
+bool g_can_restart = false;
+#endif
 
 using HandleFunction = void PS4_SYSV_ABI (*)(u64 handle);
 using BindFunction = void PS4_SYSV_ABI (*)(u64 bindings, const char* slot, const char* key);
@@ -771,6 +797,7 @@ std::chrono::steady_clock::time_point g_thumb_time;
 // shape: the scale of a plate's width on the stretched canvas.
 float g_plate_scale = 1.0f;
 std::atomic<u64> g_saves{0};
+std::mutex g_save_mutex;
 
 std::mutex g_records_mutex;
 std::map<std::string, std::vector<u8>, std::less<>> g_records;
@@ -1184,22 +1211,23 @@ bool Differ(const Values& a, const Values& b) {
         Table, [&](const Setting& setting) { return setting.get(a) != setting.get(b); });
 }
 
-// Writes the page's settings to config.json on a thread of its own; a later save writes them all.
-// The renderer then takes those that change while the game runs.
+bool SavePage(const Values& values, u64 number) {
+    std::scoped_lock lock{g_save_mutex};
+    if (g_saves.load() != number ||
+        !Settings::Update([&](Values& stored) { CopyPage(values, stored); })) {
+        return false;
+    }
+    LOG_INFO(Render_Vulkan, "GR2port: the graphics settings are saved");
+    FieldOfView::Set(values.graphics.field_of_view);
+    ScreenShake::Set(values.graphics.screen_shake);
+    Window::Apply();
+    Renderer::SettingsChanged();
+    return true;
+}
+
 void Save(const Values& values) {
     const u64 number = g_saves.fetch_add(1) + 1;
-    std::thread([values, number] {
-        if (g_saves.load() != number) {
-            return;
-        }
-        if (Settings::Update([&](Values& stored) { CopyPage(values, stored); })) {
-            LOG_INFO(Render_Vulkan, "GR2port: the graphics settings are saved");
-        }
-        FieldOfView::Set(values.graphics.field_of_view);
-        ScreenShake::Set(values.graphics.screen_shake);
-        Window::Apply();
-        Renderer::SettingsChanged();
-    }).detach();
+    std::thread([values, number] { SavePage(values, number); }).detach();
 }
 
 // Whether a setting changed in this visit to a choice the renderer does not take while the game
@@ -1210,6 +1238,73 @@ bool NeedsNotice() {
         const int choice = setting.get(g_values);
         return choice != setting.get(live) && choice != setting.get(g_opened);
     });
+}
+
+#ifdef __ANDROID__
+void PS4_SYSV_ABI OnMakeDialogButton(float limit, float width, u64 button, u64 request,
+                                    const char* asset, const char* key, const char* selected,
+                                    const char* plain_slot, const char* selected_slot) {
+    if (g_opening_restart_notice) {
+        const std::string_view original{key};
+        if (original == "ui_menu_yesno_1_1") {
+            key = RestartNowKey;
+            selected = RestartNowSelectedKey;
+        } else if (original == "ui_menu_yesno_1_2") {
+            key = LaterKey;
+            selected = LaterSelectedKey;
+        }
+        width = std::max(width, g_restart_button_width);
+    }
+    Core::Recompiled::Call(g_make_dialog_button, limit, width, button, request, asset, key,
+                           selected, plain_slot, selected_slot);
+}
+#endif
+
+bool SaveAndNotify([[maybe_unused]] bool in_game) {
+    if (!NeedsNotice()) {
+        if (Differ(g_values, g_opened)) {
+            Save(g_values);
+        }
+        return false;
+    }
+#ifdef __ANDROID__
+    g_can_restart = false;
+    if (!SavePage(g_values, g_saves.fetch_add(1) + 1)) {
+        OpenDialog(SaveErrorKey, 0, -1);
+        return true;
+    }
+    g_can_restart = g_make_dialog_button != nullptr;
+    if (g_can_restart) {
+        g_restart_button_width = 0.0f;
+        for (const char* key : {RestartNowKey, LaterKey}) {
+            float width = 0.0f;
+            Call<MeasureTextFunction>(MeasureText)(&width, nullptr, 0, key);
+            g_restart_button_width = std::max(width, g_restart_button_width);
+        }
+        g_opening_restart_notice = true;
+        OpenDialog(in_game ? PauseNoticeKey : NoticeKey, 1, 1);
+        g_opening_restart_notice = false;
+        return true;
+    }
+#else
+    Save(g_values);
+#endif
+    OpenDialog(NoticeKey, 0, -1);
+    return true;
+}
+
+bool RestartNoticeAnswered() {
+    const s32 answer = Answer();
+    if (answer < 0) {
+        return false;
+    }
+#ifdef __ANDROID__
+    if (g_can_restart && answer == 0 && !Android::RequestRestart()) {
+        LOG_ERROR(Render_Vulkan, "GR2port: could not request an Android restart");
+    }
+    g_can_restart = false;
+#endif
+    return true;
 }
 
 void Close(u64 page, u64 system) {
@@ -1230,11 +1325,7 @@ void Back(u64 system) {
 }
 
 void Leave(u64 page, u64 system, bool close) {
-    if (Differ(g_values, g_opened)) {
-        Save(g_values);
-    }
-    if (NeedsNotice()) {
-        OpenDialog(NoticeKey, 0, -1);
+    if (SaveAndNotify(true)) {
         g_close_after_notice = close;
         g_phase = Phase::Notice;
         return;
@@ -1366,7 +1457,7 @@ bool Run(u64 page, u64 system, u64 input) {
         }
         return true;
     case Phase::Notice:
-        if (Answer() >= 0) {
+        if (RestartNoticeAnswered()) {
             if (g_close_after_notice) {
                 Close(page, system);
             } else {
@@ -1556,6 +1647,12 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         return false;
     }
     CameraMenu::Install(module_base, c, capacity);
+#ifdef __ANDROID__
+    if (!Replace(module_base, MakeDialogButton, c, capacity, &OnMakeDialogButton,
+                 g_make_dialog_button)) {
+        LOG_WARNING(Render_Vulkan, "GR2port: the restart notice could not add its buttons");
+    }
+#endif
     LOG_INFO(Render_Vulkan, "GR2port: the System Menu has a Graphics Settings row");
     return true;
 }
@@ -1587,11 +1684,7 @@ bool ReadTitleInput(u64 input) {
     case TitlePhase::Input:
         if (TakeInput(input) != LeavePage::No) {
             Sound(BackSound);
-            if (Differ(g_values, g_opened)) {
-                Save(g_values);
-            }
-            if (NeedsNotice()) {
-                OpenDialog(NoticeKey, 0, -1);
+            if (SaveAndNotify(false)) {
                 g_title_phase = TitlePhase::Notice;
             } else {
                 CloseTitlePage();
@@ -1599,7 +1692,7 @@ bool ReadTitleInput(u64 input) {
         }
         return true;
     case TitlePhase::Notice:
-        if (Answer() >= 0) {
+        if (RestartNoticeAnswered()) {
             CloseTitlePage();
         }
         return true;
@@ -1683,6 +1776,20 @@ u64 FindText(u64 texts, const char* key, FindTextFunction find) {
     } else if (name == NoticeKey) {
         model = "ui_menu_yesno_system_1";
         english = Notice;
+#ifdef __ANDROID__
+    } else if (name == PauseNoticeKey) {
+        model = "ui_menu_yesno_system_1";
+        english = "Some changes require a restart. Unsaved progress will be lost.";
+    } else if (name == SaveErrorKey) {
+        model = "ui_menu_yesno_system_1";
+        english = "Could not save graphics settings. Try again.";
+    } else if (name == RestartNowKey || name == RestartNowSelectedKey) {
+        model = name == RestartNowKey ? "ui_menu_yesno_1_1" : "ui_menu_yesno_2_1";
+        english = "Restart Now";
+    } else if (name == LaterKey || name == LaterSelectedKey) {
+        model = name == LaterKey ? "ui_menu_yesno_1_2" : "ui_menu_yesno_2_2";
+        english = "Later";
+#endif
     } else if (name.starts_with(BlankPrefix)) {
         const std::string_view slot = name.substr(BlankPrefix.size());
         model = slot == "1"   ? "ui_system_menu_1_6_4"

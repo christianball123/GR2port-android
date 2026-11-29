@@ -3,11 +3,28 @@
 
 package org.gr2port.android;
 
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.os.Process;
 import java.io.File;
 import org.libsdl.app.SDLActivity;
 
 public final class GameActivity extends SDLActivity {
+    private boolean restarting;
+
+    public void requestRestart() {
+        runOnUiThread(() -> {
+            if (restarting || isFinishing()) {
+                return;
+            }
+            Intent restart = new Intent(this, RestartActivity.class);
+            restart.putExtra(RestartActivity.GAME_PID, Process.myPid());
+            startActivity(restart);
+            restarting = true;
+            nativeSendQuit();
+        });
+    }
+
     @Override
     public void setOrientationBis(int width, int height, boolean resizable, String hint) {
         // Keep SDL's resizable window from overriding the manifest's landscape policy.
