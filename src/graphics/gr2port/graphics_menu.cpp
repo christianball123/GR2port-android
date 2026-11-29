@@ -329,9 +329,11 @@ void ApplyPreset(Values& values, const Settings::Preset& preset) {
     graphics.field_of_view = values.graphics.field_of_view;
     graphics.screen_shake = values.graphics.screen_shake;
     graphics.shadow_distance = preset.shadow_distance.value_or(values.graphics.shadow_distance);
-    graphics.upscaler = values.graphics.upscaler;
 #ifdef __ANDROID__
-    graphics.frame_generation = values.graphics.frame_generation;
+    graphics.upscaler = preset.upscaler.value_or(values.graphics.upscaler);
+    graphics.frame_generation = preset.frame_generation.value_or(values.graphics.frame_generation);
+#else
+    graphics.upscaler = values.graphics.upscaler;
 #endif
     graphics.upscale_quality = values.graphics.upscale_quality;
     graphics.upscale_sharpening =

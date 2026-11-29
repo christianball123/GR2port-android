@@ -414,7 +414,7 @@ bool Thread::Init() {
         timestamps = d.device.createQueryPool(info, nullptr, dl).value;
     }
 #ifdef __ANDROID__
-    adaptive_resolution = timestamps && started.game.render_size == GamePatches::AdaptiveRenderSize;
+    adaptive_resolution = timestamps && GamePatches::IsAdaptiveRenderSize(started.game.render_size);
 #endif
     if (graphics.pass_times || Catcher::On) {
         PassTimes::Start(d, FramesInFlight);

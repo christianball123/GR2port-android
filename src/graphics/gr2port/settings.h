@@ -11,6 +11,9 @@
 #include <string_view>
 
 #include "common/types.h"
+#ifdef __ANDROID__
+#include "core/game_check/game_patches.h"
+#endif
 
 // GR2port's own settings: how the renderer's window shows and which built-in patches apply. They
 // are the GR2port section of the user folder's config.json.
@@ -204,7 +207,7 @@ struct Graphics {
     /// How far the cameras shake, in percent of the game's own shake, a ScreenShakeLevels entry.
     /// The pad's rumble stays. Presets leave it.
     u32 screen_shake{100};
-    /// The upscaler and its quality. Presets leave them.
+    /// The upscaler and its quality. Desktop presets leave them.
     Upscaler upscaler{Upscaler::Off};
     UpscaleQuality upscale_quality{UpscaleQuality::Quality};
 #ifdef __ANDROID__
@@ -286,6 +289,10 @@ struct Preset {
     std::optional<u32> shadow_distance;
     std::optional<u32> frame_rate;
     std::optional<u32> upscale_sharpening;
+#ifdef __ANDROID__
+    std::optional<Upscaler> upscaler;
+    std::optional<bool> frame_generation;
+#endif
 };
 
 #ifdef __ANDROID__
@@ -314,6 +321,8 @@ constexpr Preset MobilePreset(std::string_view key, std::string_view name, std::
         .shadow_distance = shadow_distance,
         .frame_rate = 30,
         .upscale_sharpening = 100,
+        .upscaler = Upscaler::Gsr2,
+        .frame_generation = false,
     };
 }
 #endif
@@ -349,9 +358,9 @@ inline constexpr std::array Presets{
            .half_resolution_particles = true,
            .anisotropic_filtering = 2},
 #ifdef __ANDROID__
-    MobilePreset("mobile_performance", "Mobile Performance", "544p", 25),
-    MobilePreset("mobile_balanced", "Mobile Balanced", "Adaptive 720p", 50),
-    MobilePreset("mobile_quality", "Mobile Quality", "900p", 75, 75),
+    MobilePreset("mobile_performance", "Mobile Performance", GamePatches::Fixed480p, 25),
+    MobilePreset("mobile_balanced", "Mobile Balanced", GamePatches::AdaptiveRenderSize, 50),
+    MobilePreset("mobile_quality", "Mobile Quality", GamePatches::Adaptive1080p, 75, 75),
 #endif
     Preset{.key = "steamdeck",
            .name = "Steam Deck",

@@ -46,6 +46,7 @@ const Device* g_device = nullptr;
 Memory* g_memory = nullptr;
 std::atomic<bool> g_active = false;
 bool g_adaptive = false;
+bool g_fixed_480p = false;
 thread_local bool g_lower_resolution = false;
 vk::Extent2D g_render;
 vk::Extent2D g_output;
@@ -163,6 +164,8 @@ void OnDeviceCreated(Device&) {}
 
 bool Start(const Device& device, Memory& memory, vk::Extent2D picture) {
     const Settings::Values settings = Settings::Get();
+    g_adaptive = GamePatches::IsAdaptiveRenderSize(settings.game.render_size);
+    g_fixed_480p = settings.game.render_size == GamePatches::Fixed480p;
     if (settings.graphics.upscaler != Settings::Upscaler::Gsr2) {
         return true;
     }
@@ -180,7 +183,6 @@ bool Start(const Device& device, Memory& memory, vk::Extent2D picture) {
         Stop();
         return true;
     }
-    g_adaptive = settings.game.render_size == GamePatches::AdaptiveRenderSize;
     g_active.store(true, std::memory_order_release);
     return Resize(RenderExtent(picture), picture);
 }
@@ -215,9 +217,9 @@ bool Active() {
 vk::Extent2D RenderExtent(vk::Extent2D output) {
     const bool active = Active();
     const auto scale = [](u32 pixels) {
-        return std::clamp(2u * ((pixels * 17u + 22u) / 45u), std::min(pixels, 2u), pixels);
+        return std::clamp(2u * ((pixels + 1u) / 3u), std::min(pixels, 2u), pixels);
     };
-    if (g_lower_resolution) {
+    if (g_lower_resolution || (active && g_fixed_480p)) {
         return {scale(output.width), scale(output.height)};
     }
     if (!active || g_adaptive || output.height <= 544) {

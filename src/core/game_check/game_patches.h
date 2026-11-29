@@ -67,6 +67,12 @@ struct RenderSize {
 
 #ifdef __ANDROID__
 inline constexpr std::string_view AdaptiveRenderSize = "Adaptive 720p";
+inline constexpr std::string_view Adaptive1080p = "Adaptive 1080p";
+inline constexpr std::string_view Fixed480p = "720p (480p internal)";
+
+constexpr bool IsAdaptiveRenderSize(std::string_view size) {
+    return size == AdaptiveRenderSize || size == Adaptive1080p;
+}
 #endif
 
 inline constexpr std::array RenderSizes{
@@ -75,6 +81,8 @@ inline constexpr std::array RenderSizes{
     RenderSize{"5K", 2880, 5120},    RenderSize{"8K", 4320, 7680},
 #ifdef __ANDROID__
     RenderSize{AdaptiveRenderSize, 720, 1280},
+    RenderSize{Fixed480p, 720, 1280},
+    RenderSize{Adaptive1080p, 1080, 1920},
 #endif
 };
 

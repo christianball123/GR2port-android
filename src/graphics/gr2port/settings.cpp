@@ -208,10 +208,16 @@ Values FromJson(const json& root) {
     if (it == root.end() || !it->is_object()) {
 #ifdef __ANDROID__
         values.display.fullscreen = true;
-        values.game.render_size = "544p";
-        const auto preset = std::ranges::find(Presets, "low", &Preset::key);
+        const auto preset = std::ranges::find(Presets, "mobile_balanced", &Preset::key);
         if (preset != Presets.end()) {
             values.graphics = FromPreset(*preset);
+            values.graphics.texture_streaming_mb = preset->texture_streaming_mb.value_or(0);
+            values.graphics.shadow_distance = preset->shadow_distance.value_or(100);
+            values.graphics.upscale_sharpening = preset->upscale_sharpening.value_or(0);
+            values.game.aspect = preset->aspect;
+            values.game.render_size = preset->render_size;
+            values.game.frame_rate = preset->frame_rate.value_or(30);
+            values.display.vsync = VSync::Off;
         }
 #endif
         return values;
@@ -400,6 +406,10 @@ Graphics FromPreset(const Preset& preset) {
         .far_environment_detail = preset.far_environment_detail,
         .near_environment_detail = preset.near_environment_detail,
         .character_detail = preset.character_detail,
+#ifdef __ANDROID__
+        .upscaler = preset.upscaler.value_or(Upscaler::Off),
+        .frame_generation = preset.frame_generation.value_or(false),
+#endif
     };
 }
 
@@ -430,6 +440,12 @@ std::string_view MatchPreset(const Game& game, const Graphics& graphics) {
         const bool same_rate = !preset.frame_rate || *preset.frame_rate == game.frame_rate;
         const bool same_sharpening =
             !preset.upscale_sharpening || *preset.upscale_sharpening == graphics.upscale_sharpening;
+#ifdef __ANDROID__
+        if ((preset.upscaler && *preset.upscaler != graphics.upscaler) ||
+            (preset.frame_generation && *preset.frame_generation != graphics.frame_generation)) {
+            continue;
+        }
+#endif
         if (same_passes && same_size && same_streaming && same_distance && same_rate &&
             same_sharpening) {
             return preset.key;
