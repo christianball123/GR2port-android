@@ -117,6 +117,16 @@ was installed using `adb -P 5038 -t 2 install --no-incremental -r` over wireless
 SHA-256 matched `98184ed202cabbf9011629fa30b3bb0c027a87e9fc38827fb1714d8b322b3c4b`, and the
 existing configuration hash was unchanged. The in-game menu uses the same preset table.
 
+`c4b16cf1` adds FPS Counter to Android Graphics Settings. The upper-right overlay uses successful
+real-frame presents over the renderer's half-second reporting interval. NDK r30
+`cmake --build out/android-game-configure --target gr2port gr2-fex-import-smoke --parallel 6`
+passed (48/48), and Windows Release `out/verify-desktop-regression.cmd` passed (44/44). The AYN Thor
+(Android 13/API 33) returned `GR2_FPS_COUNTER_OK` when the settings and ImGui draw checks exercised
+off, preview, save, on, and off again. The signed and 16 KiB-aligned APK was installed via wireless
+ADB with `install --no-incremental -r`. The installed hash matched
+`0e9c578b81b04691781f1c1652bf1e1bf8f7a6ae7a54de5cf2b3149a5e58e719`, and the existing config hash
+matched before and after. The hardware check did not run gameplay.
+
 ### System menu guest callback fault
 
 On November 28, the AYN Thor (Android 13/API 33, Adreno 740, Turnip 26.2.5) exited while opening the System menu on the controller-fix APK, whose installed SHA-256 matched `e8c13c7657b2a3c5fc8160d806d186c0e05c061590e8aa85fac85ae9d2103edc`. `adb logcat --pid=16564` recorded a host instruction fault at guest address `0x1313b80`. `llvm-addr2line` and `llvm-objdump` on the matching `libgr2port.so` traced the host return address `0x41de0dc` to the raw virtual call in `CameraMenu::Show`, inlined into `CameraMenu::Hang`. The camera menu now uses `MenuKit::GameFunction` for its four row methods. The follow-up source audit routed 20 more direct guest callbacks through `Core::Recompiled::Call` in font rendering and text parsing, IME, network control, and NP state, callout, matching, and signaling dispatch. Evidence is in `out/android-app/thor-system-menu-fault/`.
