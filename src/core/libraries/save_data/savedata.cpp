@@ -831,36 +831,27 @@ Error PS4_SYSV_ABI sceSaveDataDirNameSearch(const OrbisSaveDataDirNameSearchCond
     }
 
     std::vector<std::string> dir_list;
-
-    for (const auto& path : fs::directory_iterator{save_path}) {
-        auto dir_name = path.path().filename().string();
-        // skip non-directories, sce_* and directories without param.sfo
-        if (fs::is_directory(path) && !dir_name.starts_with("sce_") &&
-            fs::exists(SaveInstance::GetParamSFOPath(path))) {
-            dir_list.push_back(dir_name);
-        }
-    }
-    if (cond->dirName != nullptr) {
-        // Filter names
-        const auto pat = Common::ToLower(std::string_view{cond->dirName->data});
-        if (!pat.empty()) {
-            std::erase_if(dir_list, [&](const std::string& dir_name) {
-                return !match(Common::ToLower(dir_name), pat);
-            });
-        }
-    }
-
     std::unordered_map<std::string, PSF> map_dir_sfo;
     std::unordered_map<std::string, int> map_max_blocks;
     std::unordered_map<std::string, OrbisSaveDataBlocks> map_free_size;
+    const auto pattern = cond->dirName ? Common::ToLower(std::string_view{cond->dirName->data}) : "";
 
-    for (const auto& dir_name : dir_list) {
-        const auto dir_path = SaveInstance::MakeDirSavePath(cond->userId, title_id, dir_name);
+    for (const auto& entry : fs::directory_iterator{save_path}) {
+        const auto& dir_path = entry.path();
+        auto dir_name = dir_path.filename().string();
+        if (!entry.is_directory() || dir_name.starts_with("sce_") ||
+            (!pattern.empty() && !match(Common::ToLower(dir_name), pattern))) {
+            continue;
+        }
         const auto sfo_path = SaveInstance::GetParamSFOPath(dir_path);
+        if (!fs::exists(sfo_path)) {
+            continue;
+        }
         PSF sfo;
         if (!sfo.Open(sfo_path)) {
-            LOG_ERROR(Lib_SaveData, "Failed to read SFO: {}", fmt::UTF(sfo_path.u8string()));
-            ASSERT_MSG(false, "Failed to read SFO");
+            LOG_ERROR(Lib_SaveData, "Skipping save with unreadable SFO: {}",
+                      fmt::UTF(sfo_path.u8string()));
+            continue;
         }
 
         size_t size = Common::FS::GetDirectorySize(dir_path);
@@ -869,6 +860,7 @@ Error PS4_SYSV_ABI sceSaveDataDirNameSearch(const OrbisSaveDataDirNameSearchCond
         map_dir_sfo.emplace(dir_name, std::move(sfo));
         map_free_size.emplace(dir_name, total - size / OrbisSaveDataBlockSize);
         map_max_blocks.emplace(dir_name, total);
+        dir_list.push_back(std::move(dir_name));
     }
 
 #define PROJ(x) [&](const auto& v) { return x; }
