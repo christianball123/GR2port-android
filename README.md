@@ -8,6 +8,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
   <b>GR2port - a genuine native PC port for Gravity Rush 2</b>
 </h1>
 
+> This fork is working toward a playable Android build. See the [Android bring-up notes](android/README.md), [port plan](plan.md), and [upstream sync guide](docs/upstream.md). The desktop project documentation follows.
+
 **No CPU emulation, no GPU emulation, no GPU command translation, no shader recompiler, no reading and/or writing PM4:** GR2port executes the x86-64 instructions in the Gravity Rush 2 game executable natively on PC. **The game's graphics were completely rewritten for PC** via a native Vulkan renderer (the game’s render passes have been rebuilt as its own Vulkan code: `glass.cpp, shadows.cpp, contours.cpp, deformers.cpp, enemies.cpp, world.cpp` etc.) in `src/graphics/gr2port` that runs **handwritten (`src/graphics/gr2port/shaders`) GLSL shaders** that recreate visuals produced by the original GCN shaders. 
 
 <b>
