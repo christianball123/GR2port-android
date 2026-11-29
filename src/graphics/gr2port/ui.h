@@ -60,6 +60,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet
 
 /// Inside the window's rendering: draws the frame's back buffer at its own shape, centred in
 /// extent.
-void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Extent2D extent);
+void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Extent2D extent,
+                   u32 upscale_sharpening);
 
 } // namespace Gr2Port::Ui

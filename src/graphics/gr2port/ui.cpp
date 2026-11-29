@@ -99,6 +99,13 @@ struct HdrPresentPush {
     u32 has_world;
     float white;
 };
+
+struct SdrPresentPush {
+    u32 picture;
+    float sharpness;
+    std::array<float, 2> source_size;
+    std::array<float, 2> inverse_source_size;
+};
 // The shape of the screen the game lays its screen drawing out for.
 constexpr float LayoutAspect = 16.0f / 9.0f;
 // The pipelines run ui_text.glsl: the chosen aspect is not 16:9, so the game stretches its screen
@@ -633,13 +640,24 @@ bool Resize(vk::Format window_format, float hdr_white) {
     g_hdr_white = hdr_white;
     const bool hdr = hdr_white > 0.0f;
     const std::array sets{Textures::SetLayout(), g_sampler_layout, g_gain_layout};
+    const vk::SpecializationInfo* specialization = nullptr;
+#ifdef __ANDROID__
+    constexpr vk::Bool32 sharp_upscaling = VK_TRUE;
+    constexpr vk::SpecializationMapEntry entry{0, 0, sizeof(sharp_upscaling)};
+    const vk::SpecializationInfo sharp{1, &entry, sizeof(sharp_upscaling), &sharp_upscaling};
+    if (!hdr) {
+        specialization = &sharp;
+    }
+#endif
     g_present = CreateGraphicsPipeline(
         *g_device, {
                        .vertex = FULLSCREEN_VERT,
                        .fragment = hdr ? std::span<const u32>{UI_PRESENT_HDR_FRAG}
                                        : std::span<const u32>{UI_PRESENT_FRAG},
+                       .fragment_specialization = specialization,
                        .color = window_format,
-                       .push_constant_bytes = hdr ? u32{sizeof(HdrPresentPush)} : u32{sizeof(u32)},
+                       .push_constant_bytes =
+                           hdr ? u32{sizeof(HdrPresentPush)} : u32{sizeof(SdrPresentPush)},
                        .set_layouts = std::span{sets}.first(hdr ? 3 : 2),
                    });
     return static_cast<bool>(g_present.pipeline);
@@ -858,7 +876,8 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet
     }
 }
 
-void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Extent2D extent) {
+void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Extent2D extent,
+                   [[maybe_unused]] u32 upscale_sharpening) {
     const auto& dl = g_device->dispatch;
     if (!HasImage(header, header.ui.picture) || extent.width == 0 || extent.height == 0) {
         return;
@@ -924,8 +943,17 @@ void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Exten
         cmd.pushConstants(g_present.layout, vk::ShaderStageFlagBits::eAllGraphics, 0, sizeof(push),
                           &push, dl);
     } else {
-        cmd.pushConstants(g_present.layout, vk::ShaderStageFlagBits::eAllGraphics, 0,
-                          sizeof(picture), &picture, dl);
+        SdrPresentPush push{.picture = picture};
+#ifdef __ANDROID__
+        if (upscale_sharpening != 0 && header.ui.only == 0 && scale > 1.0f) {
+            push.source_size = {static_cast<float>(source.width), static_cast<float>(source.height)};
+            push.inverse_source_size = {1.0f / push.source_size[0], 1.0f / push.source_size[1]};
+            push.sharpness = static_cast<float>(upscale_sharpening) / 100.0f *
+                             std::min(scale - 1.0f, 1.0f);
+        }
+#endif
+        cmd.pushConstants(g_present.layout, vk::ShaderStageFlagBits::eAllGraphics, 0, sizeof(push),
+                          &push, dl);
     }
     cmd.setViewport(0, viewport, dl);
     cmd.setScissor(0, area, dl);

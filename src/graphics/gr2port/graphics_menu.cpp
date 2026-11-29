@@ -209,8 +209,6 @@ constexpr float NoticeOpacity = 0.12f;
 // The frames to wait for the rows' clips before the menu gives up on them.
 constexpr u32 LoadFrames = 600;
 
-constexpr u32 NvidiaVendor = 0x10de;
-
 constexpr u32 Hash(std::string_view name) {
     u32 hash = 0x811c9dc5;
     for (const char character : name) {
@@ -325,6 +323,9 @@ void ApplyPreset(Values& values, const Settings::Preset& preset) {
     }
 }
 
+#ifndef __ANDROID__
+constexpr u32 NvidiaVendor = 0x10de;
+
 struct UpscalerChoice {
     Settings::Upscaler upscaler;
     const char* name;
@@ -333,7 +334,6 @@ struct UpscalerChoice {
 // The upscalers the row lists: DLSS on NVIDIA GPUs, XeSS on Windows.
 std::vector<UpscalerChoice> UpscalerChoices() {
     std::vector<UpscalerChoice> choices{{Settings::Upscaler::Off, "Off"}};
-#ifndef __ANDROID__
     choices.push_back({Settings::Upscaler::Fsr3, "FSR 3.1"});
     choices.push_back({Settings::Upscaler::Fsr4, "FSR 4"});
     if (g_vendor.load(std::memory_order_relaxed) == NvidiaVendor) {
@@ -342,9 +342,9 @@ std::vector<UpscalerChoice> UpscalerChoices() {
 #ifdef _WIN32
     choices.push_back({Settings::Upscaler::Xess, "XeSS"});
 #endif
-#endif
     return choices;
 }
+#endif
 
 // The texture budgets: Auto, the launcher's sizes, and the saved one when it is none of them.
 std::vector<u32> TextureBudgets(const Values& values) {
@@ -385,7 +385,7 @@ constexpr std::array<Quality, 3> OcclusionQualities{Quality::Original, Quality::
 constexpr std::array<Quality, 3> BlurQualities{Quality::Original, Quality::Low, Quality::Off};
 constexpr std::array<u32, 5> AnisotropyLevels{0, 2, 4, 8, 16};
 
-const std::array<Setting, 34> Table{{
+const auto Table = std::to_array<Setting>({
     {"Preset",
      [](const Values&) {
          Names names;
@@ -549,6 +549,7 @@ const std::array<Setting, 34> Table{{
      [](Values& values, int choice) {
          values.graphics.far_environment_detail = Settings::FarDetailLevels[choice];
      }},
+#ifndef __ANDROID__
     {"Upscaler",
      [](const Values&) {
          Names names;
@@ -575,6 +576,9 @@ const std::array<Setting, 34> Table{{
          values.graphics.upscale_quality = static_cast<Settings::UpscaleQuality>(choice);
      }},
     {"Upscaler Sharpening",
+#else
+    {"Upscale Sharpening",
+#endif
      [](const Values&) {
          Names names;
          for (const u32 level : Settings::UpscaleSharpeningLevels) {
@@ -675,7 +679,7 @@ const std::array<Setting, 34> Table{{
      [](Values& values, int choice) {
          values.game.frame_rate = GamePatches::FrameRates[choice].fps;
      }},
-}};
+});
 
 // The name of the setting's choice in values, and the count of choices to cycle through.
 std::string NameOf(const Setting& setting, const Values& values) {

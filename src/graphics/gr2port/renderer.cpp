@@ -1438,7 +1438,7 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
                         .colorAttachmentCount = 1,
                         .pColorAttachments = &picture},
                        dl);
-    Ui::RecordPresent(cmd, header, swapchain->Extent());
+    Ui::RecordPresent(cmd, header, swapchain->Extent(), graphics.upscale_sharpening);
     ImGuiRelay::Record(cmd, swapchain->Extent());
     cmd.endRendering(dl);
     if (snapshot_wanted) {
