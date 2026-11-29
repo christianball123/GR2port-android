@@ -86,6 +86,28 @@ On the AYN Thor (Android 13/API 33, Turnip 26.2.5), `python out/android-app/thor
 
 Android restart prompts (`0e93cb41`) save the graphics settings before offering Restart Now and Later. Later is selected first. The pause-menu notice warns about unsaved progress. Windows Release `ninja -C out/desktop-regression -f build.incremental.ninja -j 2 gr2port` passed (2/2), and Android NDK r30 `ninja -C out/android-game-configure -f build.incremental.ninja -j 3 gr2port gr2-fex-import-smoke` passed (3/3). `package_game.py` verified the v3 signature and 16 KiB ZIP alignment of `out/android-app/gr2port-restart-settings-debug.apk` (SHA-256 `6711546d2e1b2cb667bd8b4f5b9f3a649c2e8e73925255378ac76363837d0484`). The APK was installed with `adb -P 5038 -s THOR_SERIAL install --no-incremental -r` and its installed hash matched. On the AYN Thor (Android 13/API 33, Turnip 26.2.5), `smoke-title-settings.py ADB restart-settings-title --restart-buttons` confirmed Later kept the same process and Restart Now opened the title in a new process with the saved Mobile Balanced preset. `smoke-title-settings.py ADB restart-settings-pause-retry --pause-restart-buttons` loaded a disposable Episode 4 save, opened System > Graphics Settings, showed the unsaved-progress warning, and relaunched to the title with Mobile Quality. The first pause test stopped in the opening comic and was retried using the Episode 4 benchmark inputs. Both paths verified restoration of the original settings and save contents and returned the Thor to sleep. Evidence is under `out/android-app/thor-544p-boss/`.
 
+### Android graphics settings before Play
+
+`ddb5f691` adds Graphics Settings to the Android launcher and import screen. The launcher uses the
+in-game menu's choices and saves to the same `config.json`. A compatible installation opens a
+launcher with Play, and settings saved there are available on the game's first start.
+
+Windows Release `cmd.exe /d /c out\verify-desktop-regression.cmd` passed (50/50). NDK r30
+`cmake --build out/android-game-configure --target gr2port gr2-fex-import-smoke --parallel 4`
+passed (55/55). The signed APK `out/android-app/gr2port-prelaunch-graphics-debug.apk` passed v3
+signature and 16 KiB ZIP alignment checks. SHA-256
+`6d7fbbd31b1885e0e093d0923911a8dd60f5c6e580798deb6f4e6ad3b94e7696`.
+
+The standalone launcher settings check passed on AYN Thor (Android 13/API 33). It verified fresh
+defaults, preset preview without a write, saved changes, preservation of unrelated configuration
+keys, and rejection of invalid edits and malformed configurations.
+
+On the same Thor, `am instrument -w -r org.gr2port.launchercheck/.LauncherCheck` returned
+`GR2_LAUNCHER_UI_OK` against a separately installed copy of the signed APK. It exercised the import
+screen and installed-game launcher, verified Save and Cancel, and intercepted Play's launch of
+GameActivity before guest startup. Both test packages were removed afterward. The screen-driven
+coordinate test ended before saving. This check did not load a game or measure performance.
+
 ### System menu guest callback fault
 
 On November 28, the AYN Thor (Android 13/API 33, Adreno 740, Turnip 26.2.5) exited while opening the System menu on the controller-fix APK, whose installed SHA-256 matched `e8c13c7657b2a3c5fc8160d806d186c0e05c061590e8aa85fac85ae9d2103edc`. `adb logcat --pid=16564` recorded a host instruction fault at guest address `0x1313b80`. `llvm-addr2line` and `llvm-objdump` on the matching `libgr2port.so` traced the host return address `0x41de0dc` to the raw virtual call in `CameraMenu::Show`, inlined into `CameraMenu::Hang`. The camera menu now uses `MenuKit::GameFunction` for its four row methods. The follow-up source audit routed 20 more direct guest callbacks through `Core::Recompiled::Call` in font rendering and text parsing, IME, network control, and NP state, callout, matching, and signaling dispatch. Evidence is in `out/android-app/thor-system-menu-fault/`.
