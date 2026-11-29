@@ -107,6 +107,13 @@ On Android, open **Graphics Settings** from the title menu to change the preset,
 
 **Adaptive 720p** is an optional Render Resolution setting. It starts at 720p, falls to 544p when GPU frame time approaches the frame cap, and returns to 720p after sustained headroom. Restart the app to enable it. Switching scene size can cause a brief hitch.
 
+The Android **Preset** menu includes two profiles tuned on the AYN Thor.
+
+- **Mobile Balanced** uses Adaptive 720p with 50% Near Environment LOD.
+- **Mobile Performance** uses fixed 544p with 25% Near Environment LOD for more headroom in crowded scenes.
+
+Both use a 30 FPS cap, Low shadows at 50% draw distance, full-resolution particles, and 100% Upscale Sharpening. Restart after choosing a profile so the render resolution and detail settings take effect.
+
 Player one can use the Android device's built-in gyro and accelerometer when the connected gamepad has no gyro. A gamepad gyro takes priority. The device sensors follow the existing motion control setting and stop when the app goes into the background.
 
 With GR2port in the foreground and the built-in controller in Xbox mode, use the Thor's serial from `adb devices -l`. Run these commands from the repository root:

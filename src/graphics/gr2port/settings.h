@@ -202,7 +202,7 @@ struct Graphics {
     Upscaler upscaler{Upscaler::Off};
     UpscaleQuality upscale_quality{UpscaleQuality::Quality};
     /// How strongly the upscaled picture is sharpened, in percent, an UpscaleSharpeningLevels
-    /// entry. 0 leaves the upscaler's picture as it is. Presets leave it.
+    /// entry. 0 leaves the upscaled picture as it is.
     u32 upscale_sharpening{0};
     /// Whether the game draws its gravity meter with the special meter beside it, its health bar,
     /// and its crosshair and target markers. HudParts takes them. Presets leave them.
@@ -275,7 +275,39 @@ struct Preset {
     /// The shadow draw distance the preset also sets, a ShadowDistanceLevels entry, or none to
     /// leave it.
     std::optional<u32> shadow_distance;
+    std::optional<u32> frame_rate;
+    std::optional<u32> upscale_sharpening;
 };
+
+#ifdef __ANDROID__
+constexpr Preset MobilePreset(std::string_view key, std::string_view name, std::string_view size,
+                              u32 near_detail) {
+    return {
+        .key = key,
+        .name = name,
+        .shadows = Quality::Low,
+        .fog = Quality::Low,
+        .ambient_occlusion = Quality::Medium,
+        .motion_blur = Quality::Off,
+        .antialiasing = false,
+        .bloom = true,
+        .outlines = true,
+        .decals = true,
+        .glass_refraction = true,
+        .fog_shadows = false,
+        .half_resolution_particles = false,
+        .anisotropic_filtering = 2,
+        .near_environment_detail = near_detail,
+        .aspect = "16:9",
+        .render_size = size,
+        .handheld = true,
+        .texture_streaming_mb = 4096,
+        .shadow_distance = 50,
+        .frame_rate = 30,
+        .upscale_sharpening = 100,
+    };
+}
+#endif
 
 /// From the cheapest to the finest; PS4 Original is the game's own.
 inline constexpr std::array Presets{
@@ -307,6 +339,10 @@ inline constexpr std::array Presets{
            .fog_shadows = false,
            .half_resolution_particles = true,
            .anisotropic_filtering = 2},
+#ifdef __ANDROID__
+    MobilePreset("mobile_performance", "Mobile Performance", "544p", 25),
+    MobilePreset("mobile_balanced", "Mobile Balanced", "Adaptive 720p", 50),
+#endif
     Preset{.key = "steamdeck",
            .name = "Steam Deck",
            .shadows = Quality::Low,

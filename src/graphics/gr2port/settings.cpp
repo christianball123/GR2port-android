@@ -412,7 +412,11 @@ std::string_view MatchPreset(const Game& game, const Graphics& graphics) {
                                     *preset.texture_streaming_mb == graphics.texture_streaming_mb;
         const bool same_distance =
             !preset.shadow_distance || *preset.shadow_distance == graphics.shadow_distance;
-        if (same_passes && same_size && same_streaming && same_distance) {
+        const bool same_rate = !preset.frame_rate || *preset.frame_rate == game.frame_rate;
+        const bool same_sharpening =
+            !preset.upscale_sharpening || *preset.upscale_sharpening == graphics.upscale_sharpening;
+        if (same_passes && same_size && same_streaming && same_distance && same_rate &&
+            same_sharpening) {
             return preset.key;
         }
     }

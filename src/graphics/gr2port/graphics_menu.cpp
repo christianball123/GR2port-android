@@ -297,8 +297,7 @@ int IndexOf(const std::array<Value, Count>& levels, Value level, int fallback) {
 }
 
 // As the launcher's preset: its passes and detail, the shape, size, texture budget and shadow
-// draw distance it sets, and no VSync for a handheld. The field of view, the screen shake and the
-// upscaler stay.
+// draw distance it sets, and no VSync for a handheld.
 void ApplyPreset(Values& values, const Settings::Preset& preset) {
     Settings::Graphics graphics = Settings::FromPreset(preset);
     graphics.field_of_view = values.graphics.field_of_view;
@@ -306,7 +305,8 @@ void ApplyPreset(Values& values, const Settings::Preset& preset) {
     graphics.shadow_distance = preset.shadow_distance.value_or(values.graphics.shadow_distance);
     graphics.upscaler = values.graphics.upscaler;
     graphics.upscale_quality = values.graphics.upscale_quality;
-    graphics.upscale_sharpening = values.graphics.upscale_sharpening;
+    graphics.upscale_sharpening =
+        preset.upscale_sharpening.value_or(values.graphics.upscale_sharpening);
     graphics.hud_gravity_meter = values.graphics.hud_gravity_meter;
     graphics.hud_health_bar = values.graphics.hud_health_bar;
     graphics.hud_crosshair = values.graphics.hud_crosshair;
@@ -321,6 +321,7 @@ void ApplyPreset(Values& values, const Settings::Preset& preset) {
     if (preset.handheld) {
         values.display.vsync = Settings::VSync::Off;
     }
+    values.game.frame_rate = preset.frame_rate.value_or(values.game.frame_rate);
 }
 
 #ifndef __ANDROID__
