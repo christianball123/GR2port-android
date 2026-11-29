@@ -38,6 +38,8 @@ constexpr Hooks::Entry MakeButton{0x1243cb0, 6, Hooks::FramePrologue};
 constexpr Hooks::Entry TickButton{0x1244330, 6, Hooks::FramePrologue};
 // void FUN_01395b50(handle, context): draws a clip.
 constexpr Hooks::Entry DrawClip{0x1395b50, 6, Hooks::FramePrologue};
+// The title's story icons draw separately from the layout captions.
+constexpr Hooks::Entry DrawIcon{0x1392ec0, 6, Hooks::FramePrologue};
 // void FUN_012f21b0(page) and FUN_012f1e70(page): the Save / Load page's frame and its end.
 constexpr Hooks::Entry UpdatePage{0x12f21b0, 6, Hooks::FramePrologue};
 constexpr Hooks::Entry EndPage{0x12f1e70, 6, Hooks::FramePrologue};
@@ -102,7 +104,9 @@ constexpr u64 TitleInput = 0x90;
 constexpr u64 TitleLayout = 0xa0;
 constexpr u64 TitleRows = 0xf8;
 constexpr u64 TitlePlaces = 0x13c;
+constexpr u64 TitleStoryIcons = 0x128;
 constexpr u64 TitleCaptionNode = 0x154;
+constexpr u64 TitleStoryBadgeNode = 0x158;
 constexpr u64 TitleState = 0x16c;
 constexpr u64 TitleSelected = 0x174;
 constexpr u64 TitleRowDrop = 0x18c;
@@ -115,6 +119,12 @@ constexpr size_t TitleAnchorRow = 2;
 // The selected row's number while the added row is selected: the menu shows the caption of that
 // number, and reads its rows by the number only on input.
 constexpr s32 TitleOwnRow = 4;
+constexpr s32 TitleSettingsRow = 5;
+#ifdef __ANDROID__
+constexpr bool AddTitleSettings = true;
+#else
+constexpr bool AddTitleSettings = false;
+#endif
 constexpr u32 TitleDecideSound = 0xd8755a48;
 constexpr u32 TitleUpSound = 0x031abbf8;
 constexpr u32 TitleDownSound = 0x7afe0797;
@@ -153,6 +163,9 @@ constexpr size_t PressTrack = 3;
 // An attached text's scale and whether it is hidden.
 constexpr u64 TextScale = 0x120;
 constexpr u64 TextHidden = 0x160;
+constexpr u64 TextCanvasY = 0xc4;
+constexpr u64 TextShown = 0x167;
+constexpr float TitleStoryBadgeY = 270.0f;
 
 using FindTextFunction = u64 PS4_SYSV_ABI (*)(u64 texts, const char* key);
 using MakeButtonFunction = void PS4_SYSV_ABI (*)(float width, float left, float right,
@@ -162,6 +175,7 @@ using MakeButtonFunction = void PS4_SYSV_ABI (*)(float width, float left, float 
 using ButtonFunction = void PS4_SYSV_ABI (*)(Button* button);
 using SelectFunction = void PS4_SYSV_ABI (*)(Button* button, char selected);
 using DrawFunction = void PS4_SYSV_ABI (*)(u64 handle, u64 context);
+using DrawIconFunction = void PS4_SYSV_ABI (*)(u64 icon, const float* matrix, u64 context);
 using ObjectFunction = u64 PS4_SYSV_ABI (*)(u64 object);
 using HeapFreeFunction = void PS4_SYSV_ABI (*)(u64 heap, u64 block);
 using MeasureFunction = void PS4_SYSV_ABI (*)(float* width, float* height, u64 style,
@@ -190,6 +204,7 @@ constexpr char KeyPrefix[] = "gr2port_exit_";
 constexpr char PageKeys[] = "ui_saveload_selects_1_";
 constexpr char CaptionKey[] = "gr2port_exit_caption";
 constexpr char QuestionKey[] = "gr2port_exit_ask";
+constexpr char SettingsCaptionKey[] = "gr2port_exit_settings_caption";
 
 constexpr std::array Records{
     Text{"gr2port_exit_page_1", "ui_saveload_selects_1_3", "Exit to Desktop"},
@@ -198,6 +213,9 @@ constexpr std::array Records{
     Text{"gr2port_exit_title_2", "ui_tt_menu_selects_08", "EXIT TO DESKTOP"},
     Text{CaptionKey, "ui_tt_menu_caption_02", "Close the game and return to the desktop."},
     Text{QuestionKey, "ui_menu_yesno_system_2", "Are you sure you want to quit to desktop?"},
+    Text{"gr2port_exit_settings_1", "ui_tt_menu_selects_07", "GRAPHICS SETTINGS"},
+    Text{"gr2port_exit_settings_2", "ui_tt_menu_selects_08", "GRAPHICS SETTINGS"},
+    Text{SettingsCaptionKey, "ui_tt_menu_caption_02", "Change graphics, display and HUD settings."},
 };
 
 struct Row {
@@ -219,12 +237,14 @@ struct Row {
     const Node* base = nullptr;
     const Node* from = nullptr;
     const Node* to = nullptr;
+    float steps = 1.0f;
 };
 
 FindTextFunction g_find_text = nullptr;
 MakeButtonFunction g_make_button = nullptr;
 ButtonFunction g_tick_button = nullptr;
 DrawFunction g_draw_clip = nullptr;
+DrawIconFunction g_draw_icon = nullptr;
 ObjectFunction g_update_page = nullptr;
 ObjectFunction g_end_page = nullptr;
 ObjectFunction g_update_title = nullptr;
@@ -235,6 +255,11 @@ u64 g_title_menu = 0;
 
 Row g_page{{"gr2port_exit_page_1", "gr2port_exit_page_2"}, "ui_saveload_selects_1_3", -1};
 Row g_title{{"gr2port_exit_title_1", "gr2port_exit_title_2"}, "ui_tt_menu_selects_07", 1};
+Row g_title_settings{{"gr2port_exit_settings_1", "gr2port_exit_settings_2"},
+                     "ui_tt_menu_selects_07", -1};
+std::array<Button*, TitleRowCount> g_title_buttons{};
+u64 g_title_draw_menu = 0;
+float g_title_badge_rise = 0.0f;
 
 std::mutex g_records_mutex;
 std::array<std::vector<u8>, Records.size()> g_records;
@@ -319,7 +344,7 @@ const Node* PlaceOf(const Button& button) {
     return clip != 0 ? Read<const Node*>(clip + ClipParent) : nullptr;
 }
 
-// Hangs the row's clip one row below the game's last row.
+// Hangs the row's clip below the game's last row.
 void Place(Row& row) {
     const u64 clip = Read<u64>(row.button.handle + HandleClip);
     if (row.base == nullptr || clip == 0) {
@@ -328,7 +353,7 @@ void Place(Row& row) {
     row.place.world = row.base->world;
     row.place.opacity = row.base->opacity;
     for (size_t i = 12; i < 15; ++i) {
-        row.place.world[i] += row.to->world[i] - row.from->world[i];
+        row.place.world[i] += (row.to->world[i] - row.from->world[i]) * row.steps;
     }
     Write<const Node*>(clip + ClipParent, &row.place);
 }
@@ -388,9 +413,20 @@ void PS4_SYSV_ABI OnMakeButton(float width, float left, float right, Button* but
     float own_width = 0.0f;
     Call<MeasureFunction>(MeasureText)(&own_width, nullptr, 0, row->keys[0]);
     width = std::max(width, own_width);
+    if (AddTitleSettings && row == &g_title) {
+        Call<MeasureFunction>(MeasureText)(&own_width, nullptr, 0, g_title_settings.keys[0]);
+        width = std::max(width, own_width);
+    }
     Core::Recompiled::Call(g_make_button, width, left, right, button, asset, key, selected_key,
                            selected, flag, disabled);
     if (std::strcmp(key, row->last_key) == 0) {
+        if (AddTitleSettings && row == &g_title) {
+            End(g_title_settings);
+            Core::Recompiled::Call(g_make_button, width, left, right, &g_title_settings.button,
+                                   asset, g_title_settings.keys[0], g_title_settings.keys[1], 0, 0,
+                                   0);
+            g_title_settings.made = true;
+        }
         End(*row);
         Core::Recompiled::Call(g_make_button, width, left, right, &row->button, asset, row->keys[0],
                                row->keys[1], 0, 0, 0);
@@ -400,7 +436,7 @@ void PS4_SYSV_ABI OnMakeButton(float width, float left, float right, Button* but
 
 void PS4_SYSV_ABI OnTickButton(Button* button) {
     Core::Recompiled::Call(g_tick_button, button);
-    for (Row* const row : {&g_page, &g_title}) {
+    for (Row* const row : {&g_page, &g_title_settings, &g_title}) {
         if (row->made && button == row->anchor) {
             Place(*row);
             Core::Recompiled::Call(g_tick_button, &row->button);
@@ -408,10 +444,75 @@ void PS4_SYSV_ABI OnTickButton(Button* button) {
     }
 }
 
+void DrawTitleLayout(u64 handle, u64 context) {
+    const u32 node = Read<u32>(g_title_draw_menu + TitleStoryBadgeNode);
+    const AttachedText* const last = Read<const AttachedText*>(handle + HandleLastText);
+    std::array<u64, 2> moved{};
+    std::array<float, 2> old_y{};
+    for (const AttachedText* text = Read<const AttachedText*>(handle + HandleFirstText);
+         text != last; ++text) {
+        if (text->node == node && text->index < moved.size() && text->text != 0 &&
+            Read<u8>(text->text + TextShown) != 0) {
+            const u64 y = text->text + TextCanvasY;
+            moved[text->index] = y;
+            old_y[text->index] = Read<float>(y);
+            g_title_badge_rise = (old_y[text->index] - TitleStoryBadgeY) / 100.0f;
+            Write<float>(y, TitleStoryBadgeY);
+        }
+    }
+    Core::Recompiled::Call(g_draw_clip, handle, context);
+    for (size_t i = 0; i < moved.size(); ++i) {
+        if (moved[i] != 0) {
+            Write<float>(moved[i], old_y[i]);
+        }
+    }
+}
+
+void PS4_SYSV_ABI OnDrawIcon(u64 icon, const float* matrix, u64 context) {
+    if (g_title_draw_menu != 0) {
+        const auto icons = Read<std::array<u64, 2>>(g_title_draw_menu + TitleStoryIcons);
+        if (icon != 0 && (icon == icons[0] || icon == icons[1])) {
+            if (GraphicsMenu::TitleVisible()) {
+                return;
+            }
+            if (g_title_badge_rise != 0.0f) {
+                alignas(16) std::array<float, 16> placed;
+                std::memcpy(placed.data(), matrix, sizeof(placed));
+                placed[13] += g_title_badge_rise;
+                Core::Recompiled::Call(g_draw_icon, icon, placed.data(), context);
+                return;
+            }
+        }
+    }
+    Core::Recompiled::Call(g_draw_icon, icon, matrix, context);
+}
+
 void PS4_SYSV_ABI OnDrawClip(u64 handle, u64 context) {
+    if (AddTitleSettings && g_title_draw_menu != 0 &&
+        handle == Read<u64>(g_title_draw_menu + TitleLayout)) {
+        g_title_badge_rise = 0.0f;
+        if (GraphicsMenu::TitleVisible()) {
+            return;
+        }
+        if (IsShown(g_title_settings.button) && IsShown(g_title.button)) {
+            DrawTitleLayout(handle, context);
+            return;
+        }
+    }
+    if (AddTitleSettings && GraphicsMenu::TitleVisible()) {
+        if (g_title.anchor != nullptr && handle == g_title.anchor->handle) {
+            GraphicsMenu::DrawTitle(context, g_draw_clip);
+            return;
+        }
+        if (std::ranges::any_of(g_title_buttons, [handle](const Button* button) {
+                return button != nullptr && handle == button->handle;
+            })) {
+            return;
+        }
+    }
     Core::Recompiled::Call(g_draw_clip, handle, context);
     GraphicsMenu::AfterDrawClip(handle, context, g_draw_clip);
-    for (const Row* const row : {&g_page, &g_title}) {
+    for (const Row* const row : {&g_page, &g_title_settings, &g_title}) {
         if (row->made && row->anchor != nullptr && handle == row->anchor->handle &&
             row->button.state != ButtonLoading && row->button.state != ButtonHidden) {
             Core::Recompiled::Call(g_draw_clip, row->button.handle, context);
@@ -516,18 +617,21 @@ u64 PS4_SYSV_ABI OnEndPage(u64 page) {
 }
 
 // Adds the row's caption to the title menu's captions, hidden as the menu makes its own.
-void AddCaption(u64 menu) {
+void AddCaption(u64 menu, u32 index, const char* key) {
     const u64 layout = Read<u64>(menu + TitleLayout);
     const u32 node = Read<u32>(menu + TitleCaptionNode);
-    const u64 made = Call<AttachTextFunction>(AttachText)(layout, node, TitleOwnRow);
+    if (layout == 0 || node == NoNode) {
+        return;
+    }
+    const u64 made = Call<AttachTextFunction>(AttachText)(layout, node, index);
     if (made == 0) {
         return;
     }
-    Call<SetTextKeyFunction>(SetTextKey)(Read<AttachedText>(made).text, CaptionKey);
+    Call<SetTextKeyFunction>(SetTextKey)(Read<AttachedText>(made).text, key);
     const AttachedText* const last = Read<const AttachedText*>(layout + HandleLastText);
     for (const AttachedText* text = Read<const AttachedText*>(layout + HandleFirstText);
          text != last; ++text) {
-        if (text->node == node && text->index == TitleOwnRow) {
+        if (text->node == node && text->index == index) {
             Write<std::array<float, 4>>(text->text + TextScale, {1.0f, 1.0f, 1.0f, 0.0f});
             Write<u8>(text->text + TextHidden, 1);
             break;
@@ -536,7 +640,8 @@ void AddCaption(u64 menu) {
 }
 
 // Places the row below the last row of the list the title menu shows, and slides it in.
-void ShowTitleRow(Row& row, u64 menu, const std::array<Button*, TitleRowCount>& rows) {
+void ShowTitleRow(Row& row, u64 menu, const std::array<Button*, TitleRowCount>& rows,
+                  u32 index, const char* caption, float steps) {
     const Button* last = nullptr;
     u32 missing = 0;
     for (const Button* const button : rows) {
@@ -555,6 +660,7 @@ void ShowTitleRow(Row& row, u64 menu, const std::array<Button*, TitleRowCount>& 
     row.base = PlaceOf(*last);
     row.from = nodes + places[0];
     row.to = nodes + places[1];
+    row.steps = steps;
     if (row.base == nullptr) {
         return;
     }
@@ -566,7 +672,7 @@ void ShowTitleRow(Row& row, u64 menu, const std::array<Button*, TitleRowCount>& 
                                          drop.data());
     }
     if (!row.captioned) {
-        AddCaption(menu);
+        AddCaption(menu, index, caption);
         row.captioned = true;
     }
     SetSelected(&row.button, false);
@@ -586,12 +692,14 @@ void SteerTitle(Row& row, u64 menu, u64 input) {
     const bool up = (repeated & UpButtons) != 0;
     const s32 selected = Read<s32>(menu + TitleSelected);
     const bool listed = state == TitleOpening || state == TitleListed;
-    // The menu takes no input while the question is open. With the added row selected the list
-    // takes only the button that closes it: its other input code reads its rows by the selected
-    // number, which stays the added row's until the list opens again.
+    const bool added_selected = selected == TitleOwnRow ||
+                                (AddTitleSettings && selected == TitleSettingsRow);
+    const bool settings_shown = AddTitleSettings && IsShown(g_title_settings.button);
+    const bool exit_shown = IsShown(row.button);
+    // The game can only look up its own rows by selection number.
     bool masked =
-        row.phase != Phase::Idle || (listed && selected == TitleOwnRow && (decide || !cancel));
-    if (listed && row.phase == Phase::Idle && IsShown(row.button) &&
+        row.phase != Phase::Idle || (listed && added_selected && (decide || !cancel));
+    if (listed && row.phase == Phase::Idle && (settings_shown || exit_shown) &&
         Read<u8>(input + InputEnabled) != 0) {
         s32 first = -1;
         s32 last = -1;
@@ -601,34 +709,50 @@ void SteerTitle(Row& row, u64 menu, u64 input) {
                 last = i;
             }
         }
+        const auto button = [&](s32 index) -> Button* {
+            if (index == TitleOwnRow) {
+                return &row.button;
+            }
+            if (index == TitleSettingsRow) {
+                return &g_title_settings.button;
+            }
+            return rows[index];
+        };
         const auto select = [&](s32 from, s32 to, u32 sound) {
-            SetSelected(from == TitleOwnRow ? &row.button : rows[from], false);
+            SetSelected(button(from), false);
             Write<s32>(menu + TitleSelected, to);
-            SetSelected(to == TitleOwnRow ? &row.button : rows[to], true);
+            SetSelected(button(to), true);
             Sound(sound);
         };
         if (first < 0) {
             // The list has no row to move between.
-        } else if (selected == TitleOwnRow) {
+        } else if (added_selected) {
             if (decide) {
-                Sound(TitleDecideSound);
-                Press(row.button);
-                Ask(row);
+                if (selected == TitleOwnRow && exit_shown) {
+                    Sound(TitleDecideSound);
+                    Press(row.button);
+                    Ask(row);
+                } else if (settings_shown && GraphicsMenu::OpenTitle()) {
+                    Sound(TitleDecideSound);
+                }
             } else if (cancel) {
                 // The list closes.
             } else if (down) {
-                select(TitleOwnRow, first, TitleDownSound);
+                const s32 next = selected == TitleSettingsRow && exit_shown ? TitleOwnRow : first;
+                select(selected, next, TitleDownSound);
             } else if (up) {
-                select(TitleOwnRow, last, TitleUpSound);
+                const s32 next = selected == TitleOwnRow && settings_shown ? TitleSettingsRow : last;
+                select(selected, next, TitleUpSound);
             }
         } else if (!decide && !cancel) {
             if (down) {
                 if (selected == last) {
-                    select(selected, TitleOwnRow, TitleDownSound);
+                    select(selected, settings_shown ? TitleSettingsRow : TitleOwnRow,
+                           TitleDownSound);
                     masked = true;
                 }
             } else if (up && selected == first) {
-                select(selected, TitleOwnRow, TitleUpSound);
+                select(selected, exit_shown ? TitleOwnRow : TitleSettingsRow, TitleUpSound);
                 masked = true;
             }
         }
@@ -642,7 +766,12 @@ void SteerTitle(Row& row, u64 menu, u64 input) {
 u64 PS4_SYSV_ABI OnReadInput(u64 input) {
     const u64 result = Core::Recompiled::Call(g_read_input, input);
     if (g_title_menu != 0 && input == Read<u64>(g_title_menu + TitleInput)) {
-        SteerTitle(g_title, g_title_menu, input);
+        if (AddTitleSettings && GraphicsMenu::ReadTitleInput(input)) {
+            Write<u32>(input + InputPressed, 0);
+            Write<u32>(input + InputRepeated, 0);
+        } else {
+            SteerTitle(g_title, g_title_menu, input);
+        }
     }
     return result;
 }
@@ -654,6 +783,11 @@ u64 PS4_SYSV_ABI OnUpdateTitle(u64 menu) {
     }
     const auto rows = Read<std::array<Button*, TitleRowCount>>(menu + TitleRows);
     row.anchor = rows[TitleAnchorRow];
+    if (AddTitleSettings) {
+        g_title_draw_menu = menu;
+        g_title_buttons = rows;
+        g_title_settings.anchor = row.anchor;
+    }
     if (row.phase == Phase::Asking) {
         const s32 answer = Answer();
         if (answer == 0) {
@@ -670,15 +804,34 @@ u64 PS4_SYSV_ABI OnUpdateTitle(u64 menu) {
     if (std::ranges::any_of(
             rows, [](const Button* button) { return button->state == ButtonSlidingOut; })) {
         Slide(row.button);
+        if (AddTitleSettings && g_title_settings.made) {
+            Slide(g_title_settings.button);
+        }
     }
-    if (row.button.state == ButtonHidden && row.phase == Phase::Idle &&
-        Read<s32>(menu + TitleState) == TitleListed) {
-        ShowTitleRow(row, menu, rows);
+    if (row.phase == Phase::Idle && Read<s32>(menu + TitleState) == TitleListed) {
+        if (AddTitleSettings && g_title_settings.made &&
+            g_title_settings.button.state == ButtonHidden) {
+            ShowTitleRow(g_title_settings, menu, rows, TitleSettingsRow, SettingsCaptionKey, 1.0f);
+        }
+        if (row.button.state == ButtonHidden) {
+            ShowTitleRow(row, menu, rows, TitleOwnRow, CaptionKey,
+                         AddTitleSettings && g_title_settings.made ? 2.0f : 1.0f);
+        }
+    }
+    if (AddTitleSettings) {
+        GraphicsMenu::TickTitle();
     }
     return result;
 }
 
 u64 PS4_SYSV_ABI OnEndTitle(u64 menu) {
+    if (AddTitleSettings) {
+        GraphicsMenu::EndTitle();
+        End(g_title_settings);
+        g_title_buttons = {};
+        g_title_draw_menu = 0;
+        g_title_badge_rise = 0.0f;
+    }
     End(g_title);
     return Core::Recompiled::Call(g_end_title, menu);
 }
@@ -710,6 +863,9 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         !Replace(module_base, ReadInput, c, capacity, &OnReadInput, g_read_input)) {
         LOG_ERROR(Render_Vulkan, "GR2port: a menu function is not the expected code");
         return false;
+    }
+    if (AddTitleSettings && !Replace(module_base, DrawIcon, c, capacity, &OnDrawIcon, g_draw_icon)) {
+        LOG_WARNING(Render_Vulkan, "GR2port: the title story icon code could not be hooked");
     }
     LOG_INFO(Render_Vulkan, "GR2port: the menus have an Exit to Desktop row");
     return true;

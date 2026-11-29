@@ -101,6 +101,10 @@ To test the renderer without a dump, run `adb shell run-as org.gr2port.android t
 
 ## Drive the AYN Thor from ADB
 
+On Android, open **Graphics Settings** from the title menu to change the preset, resolution, frame cap, shadows, level of detail, and the other graphics, display, and HUD options. Press the back button to save and return. Restart the app if the menu says a setting needs it.
+
+Player one can use the Android device's built-in gyro and accelerometer when the connected gamepad has no gyro. A gamepad gyro takes priority. The device sensors follow the existing motion control setting and stop when the app goes into the background.
+
 With GR2port in the foreground and the built-in controller in Xbox mode, use the Thor's serial from `adb devices -l`. Run these commands from the repository root:
 
 ```sh

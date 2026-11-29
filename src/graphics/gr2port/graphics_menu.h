@@ -35,6 +35,17 @@ u64 FindText(u64 texts, const char* key, FindTextFunction find);
 /// After the game drew a clip with context: draws the menu's rows that follow that clip.
 void AfterDrawClip(u64 handle, u64 context, DrawFunction draw);
 
+/// Opens the same graphics settings from the title menu.
+bool OpenTitle();
+
+/// Gives the title settings the controller input and returns whether it belongs to that page.
+bool ReadTitleInput(u64 input);
+
+void TickTitle();
+bool TitleVisible();
+void DrawTitle(u64 context, DrawFunction draw);
+void EndTitle();
+
 /// Renderer: the vendor of its GPU, which decides whether the page offers DLSS.
 void SetGpuVendor(u32 vendor);
 

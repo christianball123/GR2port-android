@@ -734,7 +734,20 @@ u32 g_load_frames = 0;
 bool g_broken = false;
 
 OwnRow g_entry;
-std::array<OwnRow, OnScreen> g_slots;
+using Slots = std::array<OwnRow, OnScreen>;
+Slots g_slots;
+
+enum class TitlePhase {
+    Closed,
+    Loading,
+    Input,
+    Notice,
+};
+
+Slots g_title_slots;
+TitlePhase g_title_phase = TitlePhase::Closed;
+bool g_title_broken = false;
+u32 g_title_load_frames = 0;
 
 Phase g_phase = Phase::List;
 bool g_close_after_notice = false;
@@ -865,18 +878,18 @@ bool MakeRow(OwnRow& row, const std::array<std::string, 3>& keys, float length) 
 
 // Ends a row's clip. A row whose clip still loads would take the load's callback after its end,
 // so it keeps its memory and the menu stays away.
-void End(OwnRow& row) {
+bool End(OwnRow& row) {
     if (!row.made) {
-        return;
+        return true;
     }
     if (!Loaded(row)) {
-        g_broken = true;
-        return;
+        return false;
     }
     Call<RowFunction>(EndRow)(Object(row));
     row.made = false;
     row.hung = false;
     row.texts = {};
+    return true;
 }
 
 // The caption's node in the node list FUN_01306fd0 fills: the root, the selected look, the plain
@@ -941,9 +954,14 @@ std::array<std::string, 3> KeysOf(const Setting& setting, const Values& values) 
 }
 
 // Shows the settings from the first one on screen in the page's rows.
+Slots& OpenSlots() {
+    return g_title_phase == TitlePhase::Closed ? g_slots : g_title_slots;
+}
+
 void ShowSettings() {
-    for (size_t i = 0; i < g_slots.size(); ++i) {
-        OwnRow& slot = g_slots[i];
+    Slots& slots = OpenSlots();
+    for (size_t i = 0; i < slots.size(); ++i) {
+        OwnRow& slot = slots[i];
         if (!Loaded(slot)) {
             continue;
         }
@@ -957,11 +975,12 @@ void ShowSettings() {
 
 // Selects the cursor's row.
 void ShowCursor() {
-    for (size_t i = 0; i < g_slots.size(); ++i) {
-        if (Loaded(g_slots[i])) {
+    const Slots& slots = OpenSlots();
+    for (size_t i = 0; i < slots.size(); ++i) {
+        if (Loaded(slots[i])) {
             const bool selected = g_top + static_cast<int>(i) == g_cursor;
-            if (Selected(Object(g_slots[i])) != selected) {
-                Select(Object(g_slots[i]), selected);
+            if (Selected(Object(slots[i])) != selected) {
+                Select(Object(slots[i]), selected);
             }
         }
     }
@@ -981,10 +1000,10 @@ void HangEntry(u64 system) {
     g_entry.hung = true;
 }
 
-void HangSlots() {
+void HangSlots(Slots& slots) {
     // FUN_013df9d0 takes its canvas transform from the place the clip hangs from, so the places
     // hold their positions before it runs.
-    for (OwnRow& slot : g_slots) {
+    for (OwnRow& slot : slots) {
         const u64 clip = ClipOf(slot);
         if (!Loaded(slot) || clip == 0) {
             continue;
@@ -1018,17 +1037,21 @@ void PlaceSlots(u64 system) {
     }
 }
 
+bool MakeSlots(Slots& slots) {
+    const std::array keys{std::string{BlankPrefix} + "1", std::string{BlankPrefix} + "2",
+                          std::string{BlankPrefix} + "3"};
+    for (OwnRow& slot : slots) {
+        if (!slot.made && !MakeRow(slot, keys, 1.0f)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void MakeRows(u64 system) {
     const std::vector<u64> rows = MenuRows(system);
     const float length = rows.empty() ? 0.0f : Read<float>(rows.front() + RowLength);
-    bool made = MakeRow(g_entry, {EntryKey, EntrySelectedKey, ""}, length);
-    for (size_t i = 0; i < g_slots.size(); ++i) {
-        made = made && MakeRow(g_slots[i],
-                               {std::string{BlankPrefix} + "1", std::string{BlankPrefix} + "2",
-                                std::string{BlankPrefix} + "3"},
-                               1.0f);
-    }
-    if (!made) {
+    if (!MakeRow(g_entry, {EntryKey, EntrySelectedKey, ""}, length) || !MakeSlots(g_slots)) {
         LOG_ERROR(Render_Vulkan, "GR2port: the Graphics Settings rows could not be made");
         g_broken = true;
     }
@@ -1089,11 +1112,15 @@ void ShowHeader(u64 system) {
     }
 }
 
-void OpenGraphicsPage(u64 system) {
+void ReadSettings() {
     g_values = Settings::Get();
     g_opened = g_values;
     ShowSettings();
     ShowCursor();
+}
+
+void OpenGraphicsPage(u64 system) {
+    ReadSettings();
     Call<SystemModeFunction>(ShowCategory)(system, PageCategory);
     ShowHeader(system);
     OnSlideRows(system, SlideIn);
@@ -1214,9 +1241,15 @@ void Leave(u64 page, u64 system, bool close) {
     }
 }
 
-void TakeInput(u64 page, u64 system, u64 input) {
+enum class LeavePage {
+    No,
+    Back,
+    Close,
+};
+
+LeavePage TakeInput(u64 input) {
     if (Read<u8>(input + InputEnabled) == 0) {
-        return;
+        return LeavePage::No;
     }
     const u32 pressed = Read<u32>(input + InputPressed);
     const u32 held = Read<u32>(input + InputHeld);
@@ -1225,9 +1258,9 @@ void TakeInput(u64 page, u64 system, u64 input) {
     const bool vertical = (held & UpButtons) == 0 || (held & DownButtons) == 0;
     const bool horizontal = (held & LeftButtons) == 0 || (held & RightButtons) == 0;
     if ((pressed & OptionsButton) != 0) {
-        Leave(page, system, true);
+        return LeavePage::Close;
     } else if ((pressed & ButtonBit(CancelButton)) != 0) {
-        Leave(page, system, false);
+        return LeavePage::Back;
     } else if ((pressed & ButtonBit(DecideButton)) != 0) {
         Change(1, true);
     } else if (vertical && (repeated & DownButtons) != 0) {
@@ -1239,6 +1272,7 @@ void TakeInput(u64 page, u64 system, u64 input) {
     } else if (horizontal && (repeated & LeftButtons) != 0) {
         Change(-1, (pressed & LeftButtons) != 0);
     }
+    return LeavePage::No;
 }
 
 // Moves the System Menu's selection onto the Graphics Settings row and off it ahead of the page's
@@ -1322,7 +1356,9 @@ bool Run(u64 page, u64 system, u64 input) {
         }
         return true;
     case Phase::Input:
-        TakeInput(page, system, input);
+        if (const LeavePage leave = TakeInput(input); leave != LeavePage::No) {
+            Leave(page, system, leave == LeavePage::Close);
+        }
         return true;
     case Phase::Notice:
         if (Answer() >= 0) {
@@ -1362,11 +1398,10 @@ float Opacity(const OwnRow& row) {
 }
 
 // Shows where the page's rows lie among all the settings, on a bar beside them.
-void ShowBar() {
+void ShowBar(const Slots& slots, bool open, bool notice) {
     const float count = static_cast<float>(Table.size());
-    const float shown = static_cast<float>(g_slots.size());
-    if (g_phase == Phase::List || g_phase == Phase::Pressing || g_phase == Phase::Leaving ||
-        count <= shown || !Loaded(g_slots.front())) {
+    const float shown = static_cast<float>(slots.size());
+    if (!open || count <= shown || !Loaded(slots.front())) {
         g_thumb = -1.0f;
         UiCapture::SetScrollBar({});
         return;
@@ -1380,8 +1415,8 @@ void ShowBar() {
         g_thumb += (wanted - g_thumb) * (1.0f - std::exp(-seconds / ThumbTime));
     }
     g_thumb_time = now;
-    const Node& first = g_slots.front().place;
-    const Node& last = g_slots.back().place;
+    const Node& first = slots.front().place;
+    const Node& last = slots.back().place;
     const float top = 0.5f * CanvasHeight - first.world[13] * UnitPixels - BarAbove;
     const float bottom = 0.5f * CanvasHeight - last.world[13] * UnitPixels + BarBelow;
     const float thumb = std::max(MinThumb, (bottom - top) * shown / count);
@@ -1393,8 +1428,18 @@ void ShowBar() {
         .bottom = bottom,
         .thumb_top = thumb_top,
         .thumb_bottom = thumb_top + thumb,
-        .opacity = Opacity(g_slots.front()) * (g_phase == Phase::Notice ? NoticeOpacity : 1.0f),
+        .opacity = Opacity(slots.front()) * (notice ? NoticeOpacity : 1.0f),
     });
+}
+
+void TickSlots(const Slots& slots) {
+    const auto tick = Call<HandleFunction>(TickClip);
+    for (const OwnRow& slot : slots) {
+        if (Loaded(slot)) {
+            tick(HandleOf(slot));
+            PlaceTexts(slot);
+        }
+    }
 }
 
 void Tick(u64 system) {
@@ -1405,13 +1450,16 @@ void Tick(u64 system) {
     if (Loaded(g_entry)) {
         tick(HandleOf(g_entry));
     }
-    for (const OwnRow& slot : g_slots) {
-        if (Loaded(slot)) {
-            tick(HandleOf(slot));
-            PlaceTexts(slot);
-        }
-    }
-    ShowBar();
+    TickSlots(g_slots);
+    const bool open = g_phase != Phase::List && g_phase != Phase::Pressing &&
+                      g_phase != Phase::Leaving;
+    ShowBar(g_slots, open, g_phase == Phase::Notice);
+}
+
+void CloseTitlePage() {
+    g_title_phase = TitlePhase::Closed;
+    g_thumb = -1.0f;
+    UiCapture::SetScrollBar({});
 }
 
 u64 PS4_SYSV_ABI OnPlaceRows(u64 system) {
@@ -1431,7 +1479,7 @@ u64 PS4_SYSV_ABI OnPlaceRows(u64 system) {
     if (placed != 0 && !g_broken && system == g_system && !g_entry.hung && RowsLoaded()) {
         HangEntry(system);
         PlaceSlots(system);
-        HangSlots();
+        HangSlots(g_slots);
         CameraMenu::Hang(system);
     }
     return placed;
@@ -1458,9 +1506,9 @@ void PS4_SYSV_ABI OnSystemFrame(u64 page) {
 
 void PS4_SYSV_ABI OnEndSystem(u64 system) {
     if (system == g_system) {
-        End(g_entry);
+        g_broken = !End(g_entry) || g_broken;
         for (OwnRow& slot : g_slots) {
-            End(slot);
+            g_broken = !End(slot) || g_broken;
         }
         CameraMenu::End(system);
         g_system = 0;
@@ -1505,6 +1553,109 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     CameraMenu::Install(module_base, c, capacity);
     LOG_INFO(Render_Vulkan, "GR2port: the System Menu has a Graphics Settings row");
     return true;
+}
+
+bool OpenTitle() {
+    if (g_system_frame == nullptr || g_system != 0 || g_title_broken ||
+        g_title_phase != TitlePhase::Closed) {
+        return false;
+    }
+    if (!MakeSlots(g_title_slots)) {
+        LOG_ERROR(Render_Vulkan, "GR2port: the title's Graphics Settings rows could not be made");
+        g_title_broken = true;
+        return false;
+    }
+    g_title_phase = TitlePhase::Loading;
+    g_title_load_frames = 0;
+    return true;
+}
+
+bool ReadTitleInput(u64 input) {
+    switch (g_title_phase) {
+    case TitlePhase::Closed:
+        return false;
+    case TitlePhase::Loading:
+        if ((Read<u32>(input + InputPressed) & ButtonBit(CancelButton)) != 0) {
+            CloseTitlePage();
+        }
+        return true;
+    case TitlePhase::Input:
+        if (TakeInput(input) != LeavePage::No) {
+            Sound(BackSound);
+            if (Differ(g_values, g_opened)) {
+                Save(g_values);
+            }
+            if (NeedsNotice()) {
+                OpenDialog(NoticeKey, 0, -1);
+                g_title_phase = TitlePhase::Notice;
+            } else {
+                CloseTitlePage();
+            }
+        }
+        return true;
+    case TitlePhase::Notice:
+        if (Answer() >= 0) {
+            CloseTitlePage();
+        }
+        return true;
+    }
+    return false;
+}
+
+void TickTitle() {
+    if (g_title_phase == TitlePhase::Loading) {
+        if (!std::ranges::all_of(g_title_slots, &Loaded)) {
+            if (++g_title_load_frames >= LoadFrames) {
+                LOG_ERROR(Render_Vulkan, "GR2port: the title's Graphics Settings rows did not load");
+                g_title_broken = true;
+                CloseTitlePage();
+            }
+            return;
+        }
+        if (!g_title_slots.front().hung) {
+            for (size_t i = 0; i < g_title_slots.size(); ++i) {
+                Node& place = g_title_slots[i].place;
+                place.world = {1.0f, 0.0f, 0.0f, 0.0f,
+                               0.0f, 1.0f, 0.0f, 0.0f,
+                               0.0f, 0.0f, 1.0f, 0.0f,
+                               0.0f, FirstY + RowStep * static_cast<float>(i), 0.0f, 1.0f};
+                place.opacity = 1.0f;
+            }
+            HangSlots(g_title_slots);
+        }
+        ReadSettings();
+        for (const OwnRow& slot : g_title_slots) {
+            if (slot.hung) {
+                Animate(Object(slot), SlideIn);
+            }
+        }
+        g_title_phase = TitlePhase::Input;
+    }
+    if (TitleVisible()) {
+        TickSlots(g_title_slots);
+        ShowBar(g_title_slots, true, g_title_phase == TitlePhase::Notice);
+    }
+}
+
+bool TitleVisible() {
+    return g_title_phase == TitlePhase::Input || g_title_phase == TitlePhase::Notice;
+}
+
+void DrawTitle(u64 context, DrawFunction draw) {
+    for (const OwnRow& slot : g_title_slots) {
+        if (slot.hung) {
+            Core::Recompiled::Call(draw, HandleOf(slot), context);
+        }
+    }
+}
+
+void EndTitle() {
+    if (g_title_phase != TitlePhase::Closed) {
+        CloseTitlePage();
+    }
+    for (OwnRow& slot : g_title_slots) {
+        g_title_broken = !End(slot) || g_title_broken;
+    }
 }
 
 u64 FindText(u64 texts, const char* key, FindTextFunction find) {
