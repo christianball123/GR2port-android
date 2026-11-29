@@ -1,0 +1,72 @@
+{
+  "expected_checkpoints": [
+    "episode-04"
+  ],
+  "scenarios": [
+    {
+      "id": "episode-04",
+      "seed_setup": [
+        {
+          "action": "a"
+        },
+        {
+          "wait": 1
+        },
+        {
+          "action": "a"
+        },
+        {
+          "wait": 1
+        },
+        {
+          "action": "a"
+        },
+        {
+          "wait": 20
+        },
+        {
+          "action": "start"
+        },
+        {
+          "wait": 0.5
+        },
+        {
+          "action": "down"
+        },
+        {
+          "action": "a"
+        },
+        {
+          "wait": 8
+        }
+      ],
+      "warmup": 5,
+      "route": [
+        {
+          "action": "look-left",
+          "hold": 0.35
+        },
+        {
+          "wait": 5
+        },
+        {
+          "action": "look-right",
+          "hold": 0.7
+        },
+        {
+          "wait": 5
+        },
+        {
+          "action": "look-left",
+          "hold": 0.35
+        },
+        {
+          "action": "move-up",
+          "hold": 2
+        }
+      ],
+      "samples": 2,
+      "timeout": 180
+    }
+  ]
+}

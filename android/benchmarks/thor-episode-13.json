@@ -1,0 +1,39 @@
+{
+  "expected_checkpoints": ["episode-13"],
+  "scenarios": [
+    {
+      "id": "episode-13",
+      "seed_setup": [
+        {"action": "a"},
+        {"wait": 1},
+        {"action": "a"},
+        {"wait": 1},
+        {"action": "a"},
+        {"wait": 30},
+        {"action": "start", "hold": 0.3},
+        {"wait": 1},
+        {"action": "down", "hold": 0.3},
+        {"wait": 0.5},
+        {"action": "a", "hold": 0.3},
+        {"wait": 8},
+        {"action": "a"},
+        {"wait": 0.7},
+        {"action": "a"},
+        {"wait": 0.7},
+        {"action": "a"},
+        {"wait": 1}
+      ],
+      "warmup": 5,
+      "route": [
+        {"action": "look-left", "hold": 0.35},
+        {"wait": 5},
+        {"action": "look-right", "hold": 0.7},
+        {"wait": 5},
+        {"action": "look-left", "hold": 0.35},
+        {"action": "move-up", "hold": 0.65}
+      ],
+      "samples": 2,
+      "timeout": 180
+    }
+  ]
+}

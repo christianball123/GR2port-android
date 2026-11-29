@@ -1,0 +1,28 @@
+{
+  "expected_checkpoints": ["episode-00-worksite"],
+  "scenarios": [
+    {
+      "id": "episode-00-worksite",
+      "worksite_save": true,
+      "setup_log_marker": "open: path = /savedata0/data0000.bin flags = 0x0",
+      "setup": [
+        {"action": "a"},
+        {"wait": 1},
+        {"action": "a"},
+        {"wait": 1},
+        {"action": "a"},
+        {"wait": 12}
+      ],
+      "warmup": 15,
+      "route": [
+        {"action": "look-left", "hold": 0.35},
+        {"wait": 3},
+        {"action": "look-right", "hold": 0.7},
+        {"wait": 3},
+        {"action": "look-left", "hold": 0.35}
+      ],
+      "samples": 2,
+      "timeout": 150
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "expected_checkpoints": ["credits"],
+  "scenarios": [
+    {
+      "id": "credits",
+      "workload": "presentation",
+      "seed_setup": [
+        {"action": "a"},
+        {"wait": 1},
+        {"action": "a"},
+        {"wait": 1},
+        {"action": "a"},
+        {"wait": 14}
+      ],
+      "warmup": 2,
+      "samples": 2,
+      "timeout": 150
+    }
+  ]
+}
