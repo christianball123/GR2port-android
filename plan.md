@@ -108,6 +108,15 @@ screen and installed-game launcher, verified Save and Cancel, and intercepted Pl
 GameActivity before guest startup. Both test packages were removed afterward. The screen-driven
 coordinate test ended before saving. This check did not load a game or measure performance.
 
+`89c24990` limits the Android preset menu to the three mobile profiles and labels the default
+Mobile Balanced (Default). Windows Release passed (42/42), and the NDK r30 build of `gr2port` and
+`gr2-fex-import-smoke` passed (43/43). On the AYN Thor (Android 13/API 33), the launcher settings
+check returned `GR2_MOBILE_PRESETS_OK` for the exact choices, fresh default, and unchanged legacy
+settings displayed as Custom. The v3-signed, 16 KiB-aligned `gr2port-mobile-presets-only-debug.apk`
+was installed using `adb -P 5038 -t 2 install --no-incremental -r` over wireless ADB. The installed
+SHA-256 matched `98184ed202cabbf9011629fa30b3bb0c027a87e9fc38827fb1714d8b322b3c4b`, and the
+existing configuration hash was unchanged. The in-game menu uses the same preset table.
+
 ### System menu guest callback fault
 
 On November 28, the AYN Thor (Android 13/API 33, Adreno 740, Turnip 26.2.5) exited while opening the System menu on the controller-fix APK, whose installed SHA-256 matched `e8c13c7657b2a3c5fc8160d806d186c0e05c061590e8aa85fac85ae9d2103edc`. `adb logcat --pid=16564` recorded a host instruction fault at guest address `0x1313b80`. `llvm-addr2line` and `llvm-objdump` on the matching `libgr2port.so` traced the host return address `0x41de0dc` to the raw virtual call in `CameraMenu::Show`, inlined into `CameraMenu::Hang`. The camera menu now uses `MenuKit::GameFunction` for its four row methods. The follow-up source audit routed 20 more direct guest callbacks through `Core::Recompiled::Call` in font rendering and text parsing, IME, network control, and NP state, callout, matching, and signaling dispatch. Evidence is in `out/android-app/thor-system-menu-fault/`.
