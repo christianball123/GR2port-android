@@ -65,10 +65,17 @@ struct RenderSize {
     u32 columns;
 };
 
+#ifdef __ANDROID__
+inline constexpr std::string_view AdaptiveRenderSize = "Adaptive 720p";
+#endif
+
 inline constexpr std::array RenderSizes{
     RenderSize{"544p", 544, 968},    RenderSize{"720p", 720, 1280},   RenderSize{"900p", 900, 1600},
     RenderSize{"1080p", 1080, 1920}, RenderSize{"1440p", 1440, 2560}, RenderSize{"4K", 2160, 3840},
     RenderSize{"5K", 2880, 5120},    RenderSize{"8K", 4320, 7680},
+#ifdef __ANDROID__
+    RenderSize{AdaptiveRenderSize, 720, 1280},
+#endif
 };
 
 /// GR2 online is always on, with these servers, whatever the config files say.

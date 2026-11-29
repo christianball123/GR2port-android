@@ -23,4 +23,8 @@ Settings::Values Live(const Settings::Values& started, const Settings::Values& w
 /// frame.
 void SettingsChanged();
 
+#ifdef __ANDROID__
+bool LowerResolutionRequested();
+#endif
+
 } // namespace Gr2Port::Renderer

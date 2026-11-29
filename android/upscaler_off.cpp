@@ -1,9 +1,15 @@
 // SPDX-FileCopyrightText: Copyright 2026 GR2port Android contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+
 #include "graphics/gr2port/upscaler.h"
 
 namespace Gr2Port::Upscaler {
+
+namespace {
+thread_local bool g_lower_resolution = false;
+}
 
 void ExtendInstance(std::vector<const char*>&, u32, const vk::detail::DispatchLoaderDynamic&) {}
 
@@ -25,7 +31,14 @@ bool Active() {
 }
 
 vk::Extent2D RenderExtent(vk::Extent2D output) {
-    return output;
+    const auto scale = [](u32 pixels) {
+        return std::clamp(2u * ((pixels * 17u + 22u) / 45u), std::min(pixels, 2u), pixels);
+    };
+    return g_lower_resolution ? vk::Extent2D{scale(output.width), scale(output.height)} : output;
+}
+
+void SetLowerResolution(bool lower) {
+    g_lower_resolution = lower;
 }
 
 float LodBias() {

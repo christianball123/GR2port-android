@@ -54,6 +54,11 @@ bool Active();
 /// Any thread: the scene's size for a picture of output.
 vk::Extent2D RenderExtent(vk::Extent2D output);
 
+#ifdef __ANDROID__
+// Capture and rendering each select the extent for their current frame.
+void SetLowerResolution(bool lower);
+#endif
+
 /// The mip level bias of the scene's material samplers: log2 of the render width over the output
 /// width minus one, or 0 without an upscaler.
 float LodBias();

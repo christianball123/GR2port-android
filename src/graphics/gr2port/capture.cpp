@@ -35,6 +35,10 @@
 #include "graphics/gr2port/ui_capture.h"
 #include "graphics/gr2port/upscaler.h"
 
+#ifdef __ANDROID__
+#include "graphics/gr2port/renderer.h"
+#endif
+
 namespace Gr2Port::Capture {
 
 namespace {
@@ -4019,6 +4023,10 @@ void OnFrame(VAddr frame_graph, VAddr view) {
         g_skipped_frame = true;
         return;
     }
+#ifdef __ANDROID__
+    const bool lower_resolution = Renderer::LowerResolutionRequested();
+    Upscaler::SetLowerResolution(lower_resolution);
+#endif
     g_known_frame = static_cast<u32>(frame);
     if (g_known_frame == 0) {
         // The low word came round: the entries of 2^32 frames ago go.
@@ -4196,6 +4204,9 @@ void OnFrame(VAddr frame_graph, VAddr view) {
     writer.CopyCommands();
     writer.EndPart(Scene::CapturePart::Characters);
     Scene::Header header = writer.Header();
+#ifdef __ANDROID__
+    header.lower_resolution = lower_resolution;
+#endif
     header.frame = frame;
     header.game_time = game_time;
     header.frame_gap_ns = FrameGap(start);

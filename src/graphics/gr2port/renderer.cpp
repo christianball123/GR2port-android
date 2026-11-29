@@ -119,6 +119,7 @@ constexpr u32 PictureInterval = SurfacesInterval + 8;
 constexpr u32 ReportFrames = 600;
 #ifdef __ANDROID__
 constexpr u32 QuickReportFrames = 120;
+std::atomic<bool> g_lower_resolution{false};
 #endif
 constexpr vk::Format DepthFormat = vk::Format::eD32Sfloat;
 // The game's own picture: the scene's size when the chosen one finds no room.
@@ -147,6 +148,10 @@ struct Slot {
     // The scene ring slot the frame reads.
     u32 scene = SceneRing::Slots;
     bool timed = false;
+#ifdef __ANDROID__
+    bool resolution_sample = false;
+    bool lower_resolution = false;
+#endif
     // The frame's image is copied to the snapshot buffer.
     bool snapshot = false;
 };
@@ -280,7 +285,7 @@ private:
     void Report();
     void PublishStats();
     bool Recreate();
-    bool ResizeScene(vk::Extent2D extent);
+    bool ResizeScene(vk::Extent2D extent, bool lower_resolution = false);
     bool SizeScene(const Scene::Header& header, const u8* packet);
     void TakeSettings();
 
@@ -300,6 +305,11 @@ private:
     // Whether a setting needs the scene's images made again at their size.
     bool scene_stale = false;
     vk::Extent2D render_extent;
+#ifdef __ANDROID__
+    bool adaptive_resolution = false;
+    bool scene_lower_resolution = false;
+    u32 resolution_samples = 0;
+#endif
     Image depth;
     // The characters' depth alone, for the ambient occlusion.
     Image character_depth;
@@ -380,6 +390,9 @@ bool Thread::Init() {
         };
         timestamps = d.device.createQueryPool(info, nullptr, dl).value;
     }
+#ifdef __ANDROID__
+    adaptive_resolution = timestamps && started.game.render_size == GamePatches::AdaptiveRenderSize;
+#endif
     if (graphics.pass_times || Catcher::On) {
         PassTimes::Start(d, FramesInFlight);
     }
@@ -624,10 +637,19 @@ void Thread::TakeSettings() {
 }
 
 // Makes the scene's images for a picture of output. When one is not made, the scene has none.
-bool Thread::ResizeScene(vk::Extent2D output) {
+bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
+#ifdef __ANDROID__
+    const auto resize_started = std::chrono::steady_clock::now();
+#endif
     if (d.device.waitIdle(d.dispatch) != vk::Result::eSuccess) {
         return false;
     }
+#ifdef __ANDROID__
+    const bool switching = output == scene_extent && lower_resolution != scene_lower_resolution;
+    Upscaler::SetLowerResolution(lower_resolution);
+#else
+    constexpr bool switching = false;
+#endif
     scene_extent = vk::Extent2D{};
     scene_stale = false;
     // An upscaler that cannot run at these sizes leaves the scene at the picture's size.
@@ -648,7 +670,7 @@ bool Thread::ResizeScene(vk::Extent2D output) {
         return false;
     }
     Upscaler::SetInputs(depth.image, depth.view, Velocity::MotionImage(), Velocity::MotionView());
-    if (!Look::Resize(extent, output, Ui::TargetFormat, depth.view) ||
+    if (!Look::Resize(extent, lower_resolution ? extent : output, Ui::TargetFormat, depth.view) ||
         !ShadowTrace::Resize(extent, depth.view) ||
         !MotionBlur::Resize(extent, Velocity::View(), depth.view, character_depth.view,
                             Look::SceneImage(), Look::SceneView()) ||
@@ -663,8 +685,19 @@ bool Thread::ResizeScene(vk::Extent2D output) {
     Effects::Resize(depth.view, Glass::BehindView());
     scene_extent = output;
     render_extent = extent;
+#ifdef __ANDROID__
+    scene_lower_resolution = lower_resolution;
+    if (switching) {
+        const std::chrono::duration<double, std::milli> elapsed =
+            std::chrono::steady_clock::now() - resize_started;
+        LOG_INFO(Render_Vulkan, "GR2port: adaptive resolution switched to {}x{} in {:.2f} ms",
+                 extent.width, extent.height, elapsed.count());
+    }
+#endif
     // The picture's pipeline is made with the first images.
-    SavePipelineCache(d);
+    if (!switching) {
+        SavePipelineCache(d);
+    }
     LOG_INFO(Render_Vulkan, "GR2port: the scene is drawn at {}x{} for a picture of {}x{}",
              extent.width, extent.height, output.width, output.height);
     return true;
@@ -683,9 +716,28 @@ bool Thread::SizeScene(const Scene::Header& header, const u8* packet) {
             extent = world;
         }
     }
-    if ((extent == scene_extent && !scene_stale) || ResizeScene(extent)) {
+    bool current = extent == scene_extent && !scene_stale;
+    bool lower_resolution = false;
+#ifdef __ANDROID__
+    lower_resolution = header.ui.only != 0 ? scene_lower_resolution : header.lower_resolution != 0;
+    if (lower_resolution && !adaptive_resolution) {
+        return false;
+    }
+    current = current && lower_resolution == scene_lower_resolution;
+#endif
+    if (current || ResizeScene(extent, lower_resolution)) {
         return true;
     }
+#ifdef __ANDROID__
+    if (adaptive_resolution) {
+        adaptive_resolution = false;
+        g_lower_resolution.store(false, std::memory_order_relaxed);
+        LOG_WARNING(Render_Vulkan, "GR2port: adaptive resolution disabled after image allocation failed");
+        if (ResizeScene(extent)) {
+            return !lower_resolution;
+        }
+    }
+#endif
     LOG_ERROR(Render_Vulkan, "GR2port: no room for the scene's images at {}x{}", extent.width,
               extent.height);
     refused_extent = extent;
@@ -742,6 +794,20 @@ void Thread::ReadTimes(u32 slot_index) {
         vk::QueryResultFlagBits::e64, d.dispatch);
     if (result == vk::Result::eSuccess && std::ranges::is_sorted(ticks)) {
         const double ms = d.timestamp_period * 1e-6;
+#ifdef __ANDROID__
+        if (adaptive_resolution && slot.resolution_sample &&
+            slot.lower_resolution == g_lower_resolution.load(std::memory_order_relaxed)) {
+            const double gpu_ms = static_cast<double>(ticks.back() - ticks.front()) * ms;
+            const double budget = 1000.0 / std::max(started.game.frame_rate, 1u);
+            const bool lower = slot.lower_resolution;
+            const bool change = lower ? gpu_ms < 0.69 * budget : gpu_ms > 0.96 * budget;
+            resolution_samples = change ? resolution_samples + 1 : 0;
+            if (resolution_samples >= (lower ? 90u : 4u)) {
+                resolution_samples = 0;
+                g_lower_resolution.store(!lower, std::memory_order_relaxed);
+            }
+        }
+#endif
         for (u32 i = 0; i < Intervals; i++) {
             const u64 elapsed = i == 0 ? ticks[Timestamps - 1] - ticks[0] : ticks[i + 1] - ticks[i];
             stats.gpu_ms[i] += static_cast<double>(elapsed) * ms;
@@ -1537,6 +1603,10 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
         cmd.writeTimestamp2(vk::PipelineStageFlagBits2::eBottomOfPipe, timestamps,
                             Timestamps * slot_index + Timestamps - 1, dl);
         slot.timed = true;
+#ifdef __ANDROID__
+        slot.resolution_sample = header.ui.only == 0 && header.draws != 0;
+        slot.lower_resolution = header.lower_resolution != 0;
+#endif
     }
     PassTimes::Mark(cmd, PassTimes::Pass::Present);
     (void)cmd.end(dl);
@@ -2020,6 +2090,12 @@ Settings::Values Live(const Settings::Values& started, const Settings::Values& w
 void SettingsChanged() {
     g_settings_changed.store(true, std::memory_order_release);
 }
+
+#ifdef __ANDROID__
+bool LowerResolutionRequested() {
+    return g_lower_resolution.load(std::memory_order_relaxed);
+}
+#endif
 
 void Start() {
     // The game starts once Init has built its pipelines.
