@@ -140,7 +140,10 @@ def main():
 
         unaligned = work / "unaligned.apk"
         aligned = work / "aligned.apk"
-        run(aapt, "link", "-I", platform, "--manifest", app / "AndroidManifest.xml", "-o", unaligned)
+        resources = work / "resources.zip"
+        run(aapt, "compile", "--dir", app / "res", "-o", resources)
+        run(aapt, "link", "-I", platform, "--manifest", app / "AndroidManifest.xml", "-o", unaligned,
+            resources)
         with ZipFile(unaligned, "a", compression=ZIP_STORED) as apk:
             apk.write(work / "classes.dex", "classes.dex")
             apk.write(app / "ps4-pkg-tool-license.txt", "assets/licenses/ps4-pkg-tool.txt")
