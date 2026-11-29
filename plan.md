@@ -52,6 +52,24 @@ The Android Preset menu now offers Mobile Performance and Mobile Balanced (`0a72
 
 Mobile Quality (`7f9b1210`) adds a preset for Snapdragon 8 Elite handhelds at fixed 1600×900, 75% Near Environment LOD, and 75% Shadow Draw Distance. It uses a 30 FPS cap, Low shadows, full-resolution particles, and 100% Upscale Sharpening. Windows Release `ninja -C out/desktop-regression -f build.incremental.ninja -j 2 gr2port` passed (42/42). Android NDK r30 `ninja -C out/android-game-configure -f build.incremental.ninja -j 3 gr2port gr2-fex-import-smoke` passed (40/40). `package_game.py` verified v3 signing and 16 KiB alignment for `out/android-app/gr2port-mobile-quality-debug.apk`. On November 29, `adb -P 5038 -s THOR_SERIAL install --no-incremental -r` installed the APK on the AYN Thor (Android 13/API 33, Turnip 26.2.5). `smoke-title-settings.py ADB mobile-quality-title --mobile-quality` checked the installed SHA-256 (`c1c3d8ca5252255ea5a3fee9208a389f0f4444b1f6c72415b53a092e0d931b50`), saved the preset from the title menu, confirmed the 1600×900 render target after restarting, and verified restoration of the original settings and saves. Evidence is in `out/android-app/thor-544p-boss/mobile-quality-title/`. Odin 3 and Snapdragon 8 Elite gameplay performance remain unverified.
 
+`a93237d6` adds Snapdragon GSR 2 and experimental 2× frame generation as separate, restart-required
+graphics options. GSR 2 resolves before the HUD, including 968×544 to 1920×1080 at fixed 1080p.
+Frame generation requires a 30 FPS cap and 60 Hz SDR presentation. It uses camera motion and skips
+interpolation when there is insufficient GPU headroom.
+
+Windows Release `out/verify-desktop-regression.cmd` and NDK r30
+`cmake --build out/android-game-configure --target gr2port gr2-fex-import-smoke --parallel 3`
+passed. The test APK uses an isolated relink of the final Android objects with the existing game
+loading code. `spirv-val --target-env vulkan1.3` passed for both GSR 2 shaders and the frame-generation
+shader. On AYN Thor (Android 13/API 33), `LD_LIBRARY_PATH=. ./gr2-fex-import-smoke` passed all seven
+checks using the APK's native library. The Thor was asleep and reported 120 Hz. In-game image quality,
+Episode 24 frame times and actual generated presentation cadence still need physical gameplay checks.
+
+`package_game.py` built `out/android-app/gr2port-temporal-debug.apk` with Turnip and verified the v3
+signature and 16 KiB ZIP alignment. Its SHA-256 is
+`2e5c5cfa7565ffe67424b920bb137d3821425739ddab3689b0e929efc4db6876`. The archive contains the
+smoke-tested native library and the GSR 2 license.
+
 ### Android gyro and title settings
 
 On November 29, the Windows Release `gr2port` and Android NDK r30 `gr2port` and `gr2-fex-import-smoke` builds passed after the gyro (`95abcb3d`) and title graphics (`3a6bb380`) changes. `package_game.py` passed v3 signature and 16 KiB ZIP alignment checks. The final Turnip APK, `out/android-app/gr2port-thor-title-gyro-final-debug.apk` (SHA-256 `6670e024381243b7bf5edd942a4cc4509041de01d60c880e35e8a3d5e24160b6`), installed with `adb -P 5038 -s THOR_SERIAL install --no-incremental -r` on the AYN Thor (Android 13/API 33, Turnip 26.2.5). The controller-driven title test opened Graphics Settings, changed Near Environment LOD from 25% to 50%, verified the config, saw the restart notice and returned to the title. Screenshots confirmed the story badge clears the title rows and stays hidden while settings are open. The application logged that the Android gyro was delivering motion to player one. Physical tilt direction and sensitivity still need a hands-on check. The title page exposes graphics, display, and HUD settings. The native camera configuration and other pause-only pages remain in the in-game menu. The title test verified original saves and configuration after restoration. Evidence is in `out/android-app/thor-544p-boss/title-gyro-final-runtime/`.
