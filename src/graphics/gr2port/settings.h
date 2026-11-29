@@ -281,7 +281,7 @@ struct Preset {
 
 #ifdef __ANDROID__
 constexpr Preset MobilePreset(std::string_view key, std::string_view name, std::string_view size,
-                              u32 near_detail) {
+                              u32 near_detail, u32 shadow_distance = 50) {
     return {
         .key = key,
         .name = name,
@@ -302,7 +302,7 @@ constexpr Preset MobilePreset(std::string_view key, std::string_view name, std::
         .render_size = size,
         .handheld = true,
         .texture_streaming_mb = 4096,
-        .shadow_distance = 50,
+        .shadow_distance = shadow_distance,
         .frame_rate = 30,
         .upscale_sharpening = 100,
     };
@@ -342,6 +342,7 @@ inline constexpr std::array Presets{
 #ifdef __ANDROID__
     MobilePreset("mobile_performance", "Mobile Performance", "544p", 25),
     MobilePreset("mobile_balanced", "Mobile Balanced", "Adaptive 720p", 50),
+    MobilePreset("mobile_quality", "Mobile Quality", "900p", 75, 75),
 #endif
     Preset{.key = "steamdeck",
            .name = "Steam Deck",

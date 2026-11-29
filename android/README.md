@@ -107,12 +107,13 @@ On Android, open **Graphics Settings** from the title menu to change the preset,
 
 **Adaptive 720p** is an optional Render Resolution setting. It starts at 720p, falls to 544p when GPU frame time approaches the frame cap, and returns to 720p after sustained headroom. Restart the app to enable it. Switching scene size can cause a brief hitch.
 
-The Android **Preset** menu includes two profiles tuned on the AYN Thor.
+The Android **Preset** menu includes profiles for handhelds.
 
 - **Mobile Balanced** uses Adaptive 720p with 50% Near Environment LOD.
 - **Mobile Performance** uses fixed 544p with 25% Near Environment LOD for more headroom in crowded scenes.
+- **Mobile Quality** targets Snapdragon 8 Elite devices such as the AYN Odin 3. It uses fixed 900p with 75% Near Environment LOD and 75% Shadow Draw Distance.
 
-Both use a 30 FPS cap, Low shadows at 50% draw distance, full-resolution particles, and 100% Upscale Sharpening. Restart after choosing a profile so the render resolution and detail settings take effect.
+All three use a 30 FPS cap, Low shadows, full-resolution particles, and 100% Upscale Sharpening. Balanced and Performance use 50% Shadow Draw Distance. Restart after choosing a profile so the render resolution and detail settings take effect.
 
 Player one can use the Android device's built-in gyro and accelerometer when the connected gamepad has no gyro. A gamepad gyro takes priority. The device sensors follow the existing motion control setting and stop when the app goes into the background.
 
