@@ -13,6 +13,10 @@
 struct SDL_Window;
 struct SDL_Gamepad;
 union SDL_Event;
+#ifdef __ANDROID__
+struct SDL_Sensor;
+struct SDL_SensorEvent;
+#endif
 
 namespace Input {
 class GameController;
@@ -55,6 +59,11 @@ private:
     void OnResize();
     void OnKeyboardMouseInput(const SDL_Event* event);
     void OnGamepadEvent(const SDL_Event* event);
+#ifdef __ANDROID__
+    void RefreshAndroidMotion();
+    void StopAndroidMotion();
+    void OnAndroidMotion(const SDL_SensorEvent& event);
+#endif
 
 private:
     s32 width{};
@@ -63,6 +72,12 @@ private:
     SDL_Window* window{};
     bool is_shown{};
     bool is_open{true};
+#ifdef __ANDROID__
+    SDL_Sensor* android_gyro{};
+    SDL_Sensor* android_accel{};
+    bool android_foreground{true};
+    bool android_sensors_initialized{};
+#endif
 };
 
 void SetWindowIcon(SDL_Window* window, const std::vector<u8>& png);

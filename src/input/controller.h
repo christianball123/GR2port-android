@@ -114,10 +114,21 @@ public:
     // gyro and accelerometer readings. direction: +1 tilts left, -1 tilts right.
     void SetMotionTilt(int direction, bool active);
     void SetMotionShake(bool active);
-    /// Whether the gamepad's gyro is on, so the game reads its motion.
+    /// Whether the game can read motion from a physical gyro.
     bool HasGyro() const {
+#ifdef __ANDROID__
+        if (m_builtin_gyro.load(std::memory_order_relaxed)) {
+            return true;
+        }
+#endif
         return m_gyro.load(std::memory_order_relaxed);
     }
+#ifdef __ANDROID__
+    bool HasGamepadGyro() const {
+        return m_gyro.load(std::memory_order_relaxed);
+    }
+    void SetBuiltinGyro(bool enabled);
+#endif
 
     float gyro_buf[3] = {0.0f, 0.0f, 0.0f}, accel_buf[3] = {0.0f, 9.81f, 0.0f};
     s32 user_id = Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
@@ -135,6 +146,9 @@ private:
     bool m_tilt_left{};
     bool m_tilt_right{};
     std::atomic<bool> m_gyro{};
+#ifdef __ANDROID__
+    std::atomic<bool> m_builtin_gyro{};
+#endif
     bool m_shake_held{};
     u64 m_shake_start{};
     float m_synthetic_roll{};

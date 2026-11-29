@@ -133,6 +133,20 @@ void GameController::UpdateAcceleration(const float acceleration[3]) {
     std::memcpy(accel_buf, acceleration, sizeof(accel_buf));
 }
 
+#ifdef __ANDROID__
+void GameController::SetBuiltinGyro(bool enabled) {
+    std::lock_guard lock{m_state_mutex};
+    if (m_builtin_gyro.exchange(enabled, std::memory_order_relaxed) == enabled) {
+        return;
+    }
+    std::fill_n(gyro_buf, 3, 0.0f);
+    const float rest[] = {0.0f, SDL_STANDARD_GRAVITY, 0.0f};
+    std::memcpy(accel_buf, rest, sizeof(accel_buf));
+    m_last_orientation_update = 0;
+    PushStateLocked();
+}
+#endif
+
 void GameController::PollState() {
     std::lock_guard lock{m_state_mutex};
     PushStateLocked();
@@ -358,7 +372,9 @@ bool GameController::SetVibration(u8 smallMotor, u8 largeMotor) {
     return true;
 }
 
+#ifndef __ANDROID__
 static bool is_first_check = true;
+#endif
 
 void GameControllers::TryOpenSDLControllers() {
     using namespace Libraries::UserService;
@@ -449,10 +465,14 @@ void GameControllers::TryOpenSDLControllers() {
             }
         }
     }
-    if (is_first_check) [[unlikely]] {
-        is_first_check = false;
-        if (controller_count == 0) {
-            auto u = UserManagement.GetUserByPlayerIndex(1);
+    const bool connect_virtual_pad =
+#ifdef __ANDROID__
+        !slot_taken[0] && !controllers[0]->ReadState().connected;
+#else
+        std::exchange(is_first_check, false) && controller_count == 0;
+#endif
+    if (connect_virtual_pad) {
+        if (const auto u = UserManagement.GetUserByPlayerIndex(1)) {
             controllers[0]->user_id = u->user_id;
             controllers[0]->ConnectController(nullptr);
             UserManagement.LoginUser(u, 1);

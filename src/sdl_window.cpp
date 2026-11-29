@@ -2,10 +2,18 @@
 // SPDX-FileCopyrightText: Copyright 2026 GR2port
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#ifdef __ANDROID__
+#include <array>
+#include <cmath>
+#endif
+
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_properties.h>
+#ifdef __ANDROID__
+#include <SDL3/SDL_sensor.h>
+#endif
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 #include <cmrc/cmrc.hpp>
@@ -26,6 +34,9 @@
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/pad/pad.h"
 #include "core/libraries/system/userservice.h"
+#ifdef __ANDROID__
+#include "core/prompt_packs/prompt_packs.h"
+#endif
 #include "imgui/renderer/imgui_core.h"
 #include "input/controller.h"
 #include "input/input_handler.h"
@@ -142,7 +153,14 @@ WindowSDL::WindowSDL(Input::GameControllers* controllers_) : controllers{*contro
     }
 }
 
-WindowSDL::~WindowSDL() = default;
+WindowSDL::~WindowSDL() {
+#ifdef __ANDROID__
+    StopAndroidMotion();
+    if (android_sensors_initialized) {
+        SDL_QuitSubSystem(SDL_INIT_SENSOR);
+    }
+#endif
+}
 
 void WindowSDL::SetIcon(std::span<const u8> png_data) {
     if (png_data.empty()) {
@@ -195,8 +213,27 @@ void WindowSDL::WaitEvent() {
         break;
     case SDL_EVENT_GAMEPAD_ADDED:
     case SDL_EVENT_GAMEPAD_REMOVED:
+#ifdef __ANDROID__
+        StopAndroidMotion();
+#endif
         controllers.TryOpenSDLControllers();
+#ifdef __ANDROID__
+        RefreshAndroidMotion();
+#endif
         break;
+#ifdef __ANDROID__
+    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+        android_foreground = false;
+        StopAndroidMotion();
+        break;
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+        android_foreground = true;
+        RefreshAndroidMotion();
+        break;
+    case SDL_EVENT_SENSOR_UPDATE:
+        OnAndroidMotion(event.sensor);
+        break;
+#endif
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
@@ -252,11 +289,114 @@ void WindowSDL::WaitEvent() {
 }
 
 void WindowSDL::InitTimers() {
+#ifdef __ANDROID__
+    RefreshAndroidMotion();
+#endif
     for (int i = 0; i < 4; ++i) {
         SDL_AddTimer(4, &PollController, controllers[i]);
     }
     SDL_AddTimer(33, Input::MousePolling, (void*)controllers[0]);
 }
+
+#ifdef __ANDROID__
+void WindowSDL::RefreshAndroidMotion() {
+    auto& player = *controllers[0];
+    if (!android_foreground || player.HasGamepadGyro() ||
+        !EmulatorSettings.IsMotionControlsEnabled() || !PromptPacks::MotionAllowed()) {
+        StopAndroidMotion();
+        return;
+    }
+    if (android_gyro) {
+        return;
+    }
+    if (!android_sensors_initialized) {
+        android_sensors_initialized = SDL_InitSubSystem(SDL_INIT_SENSOR);
+        if (!android_sensors_initialized) {
+            LOG_WARNING(Input, "Android motion sensors could not be initialized: {}",
+                        SDL_GetError());
+            return;
+        }
+    }
+
+    int count = 0;
+    SDL_SensorID* const sensors = SDL_GetSensors(&count);
+    SCOPE_EXIT { SDL_free(sensors); };
+    for (int i = 0; i < count && !android_gyro; ++i) {
+        if (SDL_GetSensorTypeForID(sensors[i]) == SDL_SENSOR_GYRO) {
+            android_gyro = SDL_OpenSensor(sensors[i]);
+        }
+    }
+    if (!android_gyro) {
+        return;
+    }
+    for (int i = 0; i < count && !android_accel; ++i) {
+        if (SDL_GetSensorTypeForID(sensors[i]) == SDL_SENSOR_ACCEL) {
+            android_accel = SDL_OpenSensor(sensors[i]);
+        }
+    }
+}
+
+void WindowSDL::StopAndroidMotion() {
+    if (!android_gyro) {
+        return;
+    }
+    SDL_CloseSensor(android_gyro);
+    android_gyro = nullptr;
+    if (android_accel) {
+        SDL_CloseSensor(android_accel);
+        android_accel = nullptr;
+    }
+    controllers[0]->SetBuiltinGyro(false);
+}
+
+static int QuarterTurns(SDL_DisplayOrientation orientation) {
+    switch (orientation) {
+    case SDL_ORIENTATION_LANDSCAPE:
+        return 1;
+    case SDL_ORIENTATION_PORTRAIT_FLIPPED:
+        return 2;
+    case SDL_ORIENTATION_LANDSCAPE_FLIPPED:
+        return 3;
+    default:
+        return 0;
+    }
+}
+
+void WindowSDL::OnAndroidMotion(const SDL_SensorEvent& event) {
+    if (!android_gyro || !std::isfinite(event.data[0]) || !std::isfinite(event.data[1]) ||
+        !std::isfinite(event.data[2])) {
+        return;
+    }
+    const bool gyro = event.which == SDL_GetSensorID(android_gyro);
+    if (!gyro && (!android_accel || event.which != SDL_GetSensorID(android_accel))) {
+        return;
+    }
+
+    // Android reports sensor vectors in the display's natural orientation.
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+    const auto natural = SDL_GetNaturalDisplayOrientation(display);
+    const auto current = SDL_GetCurrentDisplayOrientation(display);
+    const int rotation = natural == SDL_ORIENTATION_UNKNOWN || current == SDL_ORIENTATION_UNKNOWN
+                             ? 0
+                             : (QuarterTurns(current) - QuarterTurns(natural) + 4) % 4;
+    const auto [x, y, z] = std::array{event.data[0], event.data[1], event.data[2]};
+    const std::array vectors{
+        std::array{x, y, z},
+        std::array{-y, x, z},
+        std::array{-x, -y, z},
+        std::array{y, -x, z},
+    };
+    if (gyro) {
+        if (!controllers[0]->HasGyro()) {
+            controllers[0]->SetBuiltinGyro(true);
+            LOG_INFO(Input, "Android device gyro is reporting motion for player 1");
+        }
+        controllers[0]->UpdateSensorGyro(vectors[rotation].data());
+    } else {
+        controllers[0]->UpdateAcceleration(vectors[rotation].data());
+    }
+}
+#endif
 
 void WindowSDL::RequestKeyboard() {
     if (keyboard_grab == 0) {
@@ -344,6 +484,12 @@ void WindowSDL::OnGamepadEvent(const SDL_Event* event) {
 
     switch (event->type) {
     case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
+#ifdef __ANDROID__
+        if (auto* player = controllers[0]->m_sdl_gamepad;
+            android_gyro && player && event->gsensor.which == SDL_GetGamepadID(player)) {
+            return;
+        }
+#endif
         switch ((SDL_SensorType)event->gsensor.sensor) {
         case SDL_SENSOR_GYRO:
             gamepad = controllers.GetGamepadIndexFromJoystickId(event->gsensor.which);
