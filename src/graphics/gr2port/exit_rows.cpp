@@ -70,8 +70,8 @@ constexpr VAddr MeasureText = 0x150cbd0;
 constexpr VAddr LeavePage = 0x12f31e0;
 // void FUN_01395e30(clip, u32 node, const float* offset): moves a clip's node.
 constexpr VAddr MoveNode = 0x1395e30;
-// entry FUN_013967a0(handle, u32 node, u32 index): the text a clip handle shows at a node, made
-// when the node has fewer than index + 1 of them. FUN_01390fb0(text, key) sets its key.
+// FUN_013967a0(handle, u32 node, u32 index) finds a text by index or appends it at the node's
+// current text count. FUN_01390fb0(text, key) sets its key.
 constexpr VAddr AttachText = 0x13967a0;
 constexpr VAddr SetTextKey = 0x1390fb0;
 
@@ -166,6 +166,7 @@ constexpr u64 TextHidden = 0x160;
 constexpr u64 TextCanvasY = 0xc4;
 constexpr u64 TextShown = 0x167;
 constexpr float TitleStoryBadgeY = 270.0f;
+constexpr float TitleCaptionY = 960.0f;
 
 using FindTextFunction = u64 PS4_SYSV_ABI (*)(u64 texts, const char* key);
 using MakeButtonFunction = void PS4_SYSV_ABI (*)(float width, float left, float right,
@@ -445,25 +446,37 @@ void PS4_SYSV_ABI OnTickButton(Button* button) {
 }
 
 void DrawTitleLayout(u64 handle, u64 context) {
-    const u32 node = Read<u32>(g_title_draw_menu + TitleStoryBadgeNode);
+    const u32 badge_node = Read<u32>(g_title_draw_menu + TitleStoryBadgeNode);
+    const u32 caption_node = Read<u32>(g_title_draw_menu + TitleCaptionNode);
     const AttachedText* const last = Read<const AttachedText*>(handle + HandleLastText);
-    std::array<u64, 2> moved{};
-    std::array<float, 2> old_y{};
+    constexpr size_t BadgeCount = 2;
+    constexpr size_t CaptionCount = TitleRowCount + 2;
+    struct TextPosition {
+        u64 address;
+        float original_y;
+    };
+    std::array<TextPosition, BadgeCount + CaptionCount> moved{};
     for (const AttachedText* text = Read<const AttachedText*>(handle + HandleFirstText);
          text != last; ++text) {
-        if (text->node == node && text->index < moved.size() && text->text != 0 &&
-            Read<u8>(text->text + TextShown) != 0) {
-            const u64 y = text->text + TextCanvasY;
-            moved[text->index] = y;
-            old_y[text->index] = Read<float>(y);
-            g_title_badge_rise = (old_y[text->index] - TitleStoryBadgeY) / 100.0f;
+        if (text->text == 0 || Read<u8>(text->text + TextShown) == 0) {
+            continue;
+        }
+        const u64 y = text->text + TextCanvasY;
+        if (text->node == badge_node && text->index < BadgeCount) {
+            const float original_y = Read<float>(y);
+            moved[text->index] = {y, original_y};
+            g_title_badge_rise = (original_y - TitleStoryBadgeY) / 100.0f;
             Write<float>(y, TitleStoryBadgeY);
+        } else if (text->node == caption_node && text->index < CaptionCount) {
+            // Leave room for the Exit row's selection glow on the game's 1080-line canvas.
+            moved[BadgeCount + text->index] = {y, Read<float>(y)};
+            Write<float>(y, TitleCaptionY);
         }
     }
     Core::Recompiled::Call(g_draw_clip, handle, context);
-    for (size_t i = 0; i < moved.size(); ++i) {
-        if (moved[i] != 0) {
-            Write<float>(moved[i], old_y[i]);
+    for (const TextPosition& position : moved) {
+        if (position.address != 0) {
+            Write<float>(position.address, position.original_y);
         }
     }
 }
@@ -809,13 +822,14 @@ u64 PS4_SYSV_ABI OnUpdateTitle(u64 menu) {
         }
     }
     if (row.phase == Phase::Idle && Read<s32>(menu + TitleState) == TitleListed) {
-        if (AddTitleSettings && g_title_settings.made &&
-            g_title_settings.button.state == ButtonHidden) {
-            ShowTitleRow(g_title_settings, menu, rows, TitleSettingsRow, SettingsCaptionKey, 1.0f);
-        }
         if (row.button.state == ButtonHidden) {
             ShowTitleRow(row, menu, rows, TitleOwnRow, CaptionKey,
                          AddTitleSettings && g_title_settings.made ? 2.0f : 1.0f);
+        }
+        // The captions must be attached in index order, even if Graphics Settings loads first.
+        if (AddTitleSettings && g_title_settings.made && row.captioned &&
+            g_title_settings.button.state == ButtonHidden) {
+            ShowTitleRow(g_title_settings, menu, rows, TitleSettingsRow, SettingsCaptionKey, 1.0f);
         }
     }
     if (AddTitleSettings) {
