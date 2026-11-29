@@ -136,7 +136,7 @@ public final class GameActivity extends SDLActivity {
 
     @Override
     protected String[] getArguments() {
-        final File game = getExternalFilesDir("game");
+        final File game = GameImport.gameDirectory(this);
         if (new File(getFilesDir(), "renderer-smoke").delete()) {
             return new String[] { "--android-renderer-smoke" };
         }

@@ -429,17 +429,26 @@ std::vector<Dump> ListDumps(const std::filesystem::path& folder,
 // unusable holds the folders beside root and update_root named as dumps that hold no param.sfo.
 std::optional<Game> Check(const std::string& id, const std::optional<std::filesystem::path>& root,
                           const std::optional<std::filesystem::path>& update_root,
-                          const std::vector<std::filesystem::path>& unusable) {
+                          const std::vector<std::filesystem::path>& unusable,
+                          std::string* validation_error) {
+    const auto report = [validation_error](const std::string& message) {
+        if (validation_error) {
+            *validation_error = message;
+        } else {
+            Tell(message);
+        }
+    };
     // The names the folders have, or those the messages suggest for the missing one.
     const std::string game_name = root ? NameOf(*root) : id;
     const std::string update_name = update_root ? NameOf(*update_root) : id + "-patch";
     if (!root) {
         if (const auto folder = FindUnusable(unusable, id, false)) {
-            Tell(NotViable(*folder));
+            report(NotViable(*folder));
         } else {
-            Tell(Say("No {} folder found beside {}. GR2port needs the game as well as its update: "
-                     "put the game beside it as {}, or copy the update over the game folder.\n\n{}",
-                     id, update_name, id, Language::Text(PkgNote)));
+            report(
+                Say("No {} folder found beside {}. GR2port needs the game as well as its update: "
+                    "put the game beside it as {}, or copy the update over the game folder.\n\n{}",
+                    id, update_name, id, Language::Text(PkgNote)));
         }
         return std::nullopt;
     }
@@ -447,8 +456,8 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     const std::unique_ptr<IBackend> update =
         update_root ? Core::FileSys::OpenGameBackend(*update_root) : nullptr;
     if (game == nullptr || (update_root && update == nullptr)) {
-        Tell(Say("{} cannot be opened. Your game files may be corrupted.",
-                 update_root && update == nullptr ? update_name : game_name));
+        report(Say("{} cannot be opened. Your game files may be corrupted.",
+                   update_root && update == nullptr ? update_name : game_name));
         return std::nullopt;
     }
 
@@ -456,18 +465,19 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     if (update == nullptr) {
         if (const auto version = AppVersion(*game); version && *version != Version) {
             if (const auto folder = FindUnusable(unusable, id, true)) {
-                Tell(NotViable(*folder));
+                report(NotViable(*folder));
             } else {
-                Tell(Say("No {} folder found. {} holds version {} of the game, and GR2port needs "
-                         "the 1.11 update: put it beside the game as {}, or copy it over the game "
-                         "folder.\n\n{}",
-                         update_name, game_name, *version, update_name, Language::Text(PkgNote)));
+                report(
+                    Say("No {} folder found. {} holds version {} of the game, and GR2port needs "
+                        "the 1.11 update: put it beside the game as {}, or copy it over the game "
+                        "folder.\n\n{}",
+                        update_name, game_name, *version, update_name, Language::Text(PkgNote)));
             }
             return std::nullopt;
         }
     } else if (const auto version = AppVersion(*update); version && *version != Version) {
-        Tell(Say("The update in {} is version {}. GR2port needs Gravity Rush 2 update 1.11.",
-                 update_name, *version));
+        report(Say("The update in {} is version {}. GR2port needs Gravity Rush 2 update 1.11.",
+                   update_name, *version));
         return std::nullopt;
     }
 
@@ -478,13 +488,13 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
         eboot = game.get();
     }
     if (eboot == nullptr) {
-        Tell(Say("No eboot.bin found. Your game files may be corrupted."));
+        report(Say("No eboot.bin found. Your game files may be corrupted."));
         return std::nullopt;
     }
     if (!EbootFits(*eboot)) {
-        Tell(Say("Your game files are corrupted: eboot.bin in {} is not the Gravity Rush 2 "
-                 "v1.11 eboot.bin that GR2port's patches fit.",
-                 eboot == update.get() ? update_name : game_name));
+        report(Say("Your game files are corrupted: eboot.bin in {} is not the Gravity Rush 2 "
+                   "v1.11 eboot.bin that GR2port's patches fit.",
+                   eboot == update.get() ? update_name : game_name));
         return std::nullopt;
     }
 
@@ -504,9 +514,9 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
             return game->IsDirectory(folder) || (update != nullptr && update->IsDirectory(folder));
         });
     if (!all(Form::Archive) && !all(Form::Folder) && !extracted) {
-        Tell(Say("Bad dump: the game's four archives must all be .psarc files, or all be "
-                 "extracted to folders of the same names.\n{}",
-                 listing));
+        report(Say("Bad dump: the game's four archives must all be .psarc files, or all be "
+                   "extracted to folders of the same names.\n{}",
+                   listing));
         return std::nullopt;
     }
     const bool loose_files = !all(Form::Archive);
@@ -517,10 +527,13 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
         for (const std::string& name : differing) {
             names += '\n' + name;
         }
-        Tell(Say("Bad dump: these game files differ from a good dump of Gravity Rush 2 with its "
-                 "1.11 update. Please dump the game and the update again.\n{}",
-                 names));
+        report(Say("Bad dump: these game files differ from a good dump of Gravity Rush 2 with its "
+                   "1.11 update. Please dump the game and the update again.\n{}",
+                   names));
         return std::nullopt;
+    }
+    if (validation_error) {
+        return Game{*root, loose_files};
     }
     g_loose_files.store(loose_files, std::memory_order_relaxed);
     g_title_id = id;
@@ -540,7 +553,8 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
 // Checks the dump in folder of the first title that has one there. Returns whether there is one.
 // Without one, the folders there named as dumps that hold no param.sfo are added to unusable.
 bool CheckIn(const std::filesystem::path& folder, std::optional<Game>& game,
-             std::vector<std::filesystem::path>& unusable) {
+             std::vector<std::filesystem::path>& unusable,
+             std::string* validation_error = nullptr) {
     std::vector<std::filesystem::path> here;
     const std::vector<Dump> dumps = ListDumps(folder, &here);
     for (const std::string& id : TitleIds()) {
@@ -553,7 +567,7 @@ bool CheckIn(const std::filesystem::path& folder, std::optional<Game>& game,
             }
         }
         if (root || update) {
-            game = Check(id, root, update, here);
+            game = Check(id, root, update, here, validation_error);
             return true;
         }
     }
@@ -562,6 +576,18 @@ bool CheckIn(const std::filesystem::path& folder, std::optional<Game>& game,
 }
 
 } // namespace
+
+#ifdef __ANDROID__
+std::string ValidateImport(const std::filesystem::path& folder) {
+    std::vector<std::filesystem::path> unusable;
+    std::optional<Game> game;
+    std::string error;
+    if (!CheckIn(folder, game, unusable, &error)) {
+        return "No supported Gravity Rush 2 dump found in the extracted packages.";
+    }
+    return error;
+}
+#endif
 
 std::optional<Game> Find() {
     const std::filesystem::path beside = Common::FS::GetExecutableDirectory();

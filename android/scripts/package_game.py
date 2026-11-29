@@ -60,6 +60,8 @@ def main():
     parser.add_argument("--sdk", required=True, type=Path)
     parser.add_argument("--jdk", required=True, type=Path)
     parser.add_argument("--library", required=True, type=Path)
+    parser.add_argument("--pkg-tool", required=True, type=Path,
+                        help="Standalone Android ARM64 ps4-pkg-tool executable")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--turnip-driver", type=Path)
     parser.add_argument("--hooks-dir", type=Path)
@@ -83,7 +85,7 @@ def main():
     keytool = jdk / "bin" / f"keytool{exe}"
     env = os.environ | {"JAVA_HOME": str(jdk)}
 
-    libraries = {"libgr2port.so": args.library}
+    libraries = {"libgr2port.so": args.library, "libgr2_pkg_tool.so": args.pkg_tool}
     if args.libcxx:
         libraries["libc++_shared.so"] = args.libcxx
     if bool(args.turnip_driver) != bool(args.hooks_dir):
@@ -141,6 +143,8 @@ def main():
         run(aapt, "link", "-I", platform, "--manifest", app / "AndroidManifest.xml", "-o", unaligned)
         with ZipFile(unaligned, "a", compression=ZIP_STORED) as apk:
             apk.write(work / "classes.dex", "classes.dex")
+            apk.write(app / "ps4-pkg-tool-license.txt", "assets/licenses/ps4-pkg-tool.txt")
+            apk.write(source / "LICENSE", "assets/licenses/GPL-2.0.txt")
             apk.write(app / "gsr2-license.txt", "assets/licenses/gsr2.txt")
             for name, path in libraries.items():
                 apk.write(path, f"lib/arm64-v8a/{name}")

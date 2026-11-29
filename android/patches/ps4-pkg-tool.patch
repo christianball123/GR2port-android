@@ -1,0 +1,403 @@
+diff --git a/src/cli/main.cpp b/src/cli/main.cpp
+index 3ee6b75..991c538 100644
+--- a/src/cli/main.cpp
++++ b/src/cli/main.cpp
+@@ -4,6 +4,11 @@
+ #include <string>
+ #include <vector>
+ #include "pkg_tool/lib.h"
++#ifdef __ANDROID__
++#include <csignal>
++#include <sys/prctl.h>
++#include <unistd.h>
++#endif
+ 
+ static bool ProcessPkg(const std::filesystem::path& pkgPath, const std::filesystem::path& baseOutDir) {
+     std::cout << "\nProcessing PKG: " << pkgPath.filename() << std::endl;
+@@ -35,6 +40,12 @@ static bool ProcessPkg(const std::filesystem::path& pkgPath, const std::filesyst
+ }
+ 
+ int main(int argc, char** argv) {
++#ifdef __ANDROID__
++    const pid_t parent = getppid();
++    if (parent == 1 || prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent) {
++        return 1;
++    }
++#endif
+     // Check for directory mode flag
+     if (argc >= 3 && std::string(argv[1]) == "--dir") {
+         std::filesystem::path sourceDir = argv[2];
+diff --git a/src/core/file_format/pkg.cpp b/src/core/file_format/pkg.cpp
+index 01a5a2c..736ef53 100644
+--- a/src/core/file_format/pkg.cpp
++++ b/src/core/file_format/pkg.cpp
+@@ -2,36 +2,54 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "zlib/zlib.h"
++#include <stdexcept>
++#include <cstdio>
+ #include "common/io_file.h"
+ #include "core/file_format/pkg.h"
+ #include "core/file_format/pkg_type.h"
+ 
+-static void DecompressPFSC(std::span<char> compressed_data, std::span<char> decompressed_data) {
+-    z_stream decompressStream;
+-    decompressStream.zalloc = Z_NULL;
+-    decompressStream.zfree = Z_NULL;
+-    decompressStream.opaque = Z_NULL;
+-
+-    if (inflateInit(&decompressStream) != Z_OK) {
+-        // std::cerr << "Error initializing zlib for deflation." << std::endl;
++// bb-pkg-tool: byte progress for the app ("Progress-bytes: <done> <total>", every 32 MiB and at the
++// end), the file bytes still to extract (PKG::GetTotalFileBytes) and 64-bit offsets/sizes.
++static u64 g_bytes_total = 0;
++static u64 g_bytes_done = 0;
++static u64 g_bytes_reported = 0;
++static constexpr u64 ProgressStep = 32ull << 20;
++
++void PkgReportBytes(bool force) {
++    if (force || g_bytes_done - g_bytes_reported >= ProgressStep) {
++        g_bytes_reported = g_bytes_done;
++        std::printf("Progress-bytes: %llu %llu\n", static_cast<unsigned long long>(g_bytes_done),
++                    static_cast<unsigned long long>(g_bytes_total));
++        std::fflush(stdout);
+     }
++}
+ 
+-    decompressStream.avail_in = compressed_data.size();
+-    decompressStream.next_in = reinterpret_cast<unsigned char*>(compressed_data.data());
+-    decompressStream.avail_out = decompressed_data.size();
+-    decompressStream.next_out = reinterpret_cast<unsigned char*>(decompressed_data.data());
+-
+-    if (inflate(&decompressStream, Z_FINISH)) {
++u64 PKG::GetTotalFileBytes(const std::vector<int>& indices) {
++    u64 total = 0;
++    for (int idx : indices) {
++        if (fsTable[idx].type == PFS_FILE) {
++            total += static_cast<u64>(iNodeBuf[fsTable[idx].inode].Size);
++        }
+     }
+-    if (inflateEnd(&decompressStream) != Z_OK) {
+-        // std::cerr << "Error ending zlib inflate" << std::endl;
++    g_bytes_total = total;
++    g_bytes_done = 0;
++    g_bytes_reported = 0;
++    return total;
++}
++
++static void DecompressPFSC(std::span<const char> compressed_data, std::span<char> decompressed_data) {
++    uLongf size = decompressed_data.size();
++    if (uncompress(reinterpret_cast<Bytef*>(decompressed_data.data()), &size,
++                   reinterpret_cast<const Bytef*>(compressed_data.data()), compressed_data.size()) != Z_OK ||
++        size != decompressed_data.size()) {
++        throw std::runtime_error("Invalid compressed PKG sector");
+     }
+ }
+ 
+ u32 GetPFSCOffset(std::span<const u8> pfs_image) {
+     static constexpr u32 PfscMagic = 0x43534650;
+     u32 value;
+-    for (u32 i = 0x20000; i < pfs_image.size(); i += 0x10000) {
++    for (u32 i = 0x20000; i + sizeof(value) <= pfs_image.size(); i += 0x10000) {
+         std::memcpy(&value, &pfs_image[i], sizeof(u32));
+         if (value == PfscMagic)
+             return i;
+@@ -94,6 +112,7 @@ bool PKG::Open(const std::filesystem::path& filepath, std::string& failreason) {
+             }
+             sfo.resize(entry.size);
+             file.ReadRaw<u8>(sfo.data(), entry.size);
++            break;
+         }
+     }
+     file.Close();
+@@ -258,7 +277,12 @@ bool PKG::Extract(const std::filesystem::path& filepath, const std::filesystem::
+ 
+     // Get data and tweak keys.
+     PKG::crypto.PfsGenCryptoKey(ekpfsKey, seed, dataKey, tweakKey);
+-    const u32 length = pkgheader.pfs_cache_size * 0x2; // Seems to be ok.
++    const u64 length = static_cast<u64>(pkgheader.pfs_cache_size) * 2;
++    if (length == 0 || length > (128ull << 20) || length % 0x1000 != 0 ||
++        pkgheader.pfs_image_offset > pkgSize || length > pkgSize - pkgheader.pfs_image_offset) {
++        failreason = "Invalid or unsupported PKG filesystem cache";
++        return false;
++    }
+ 
+     int num_blocks = 0;
+     std::vector<u8> pfsc(length);
+@@ -266,7 +290,10 @@ bool PKG::Extract(const std::filesystem::path& filepath, const std::filesystem::
+         // Read encrypted pfs_image
+         std::vector<u8> pfs_encrypted(length);
+         file.Seek(pkgheader.pfs_image_offset);
+-        file.Read(pfs_encrypted);
++        if (file.Read(pfs_encrypted) != length) {
++            failreason = "Incomplete PKG filesystem cache";
++            return false;
++        }
+         file.Close();
+         // Decrypt the pfs_image.
+         std::vector<u8> pfs_decrypted(length);
+@@ -274,12 +301,24 @@ bool PKG::Extract(const std::filesystem::path& filepath, const std::filesystem::
+ 
+         // Retrieve PFSC from decrypted pfs_image.
+         pfsc_offset = GetPFSCOffset(pfs_decrypted);
++        if (pfsc_offset > length || sizeof(PFSCHdr) > length - pfsc_offset) {
++            failreason = "No supported FPKG filesystem found";
++            return false;
++        }
+         std::memcpy(pfsc.data(), pfs_decrypted.data() + pfsc_offset, length - pfsc_offset);
+ 
+         PFSCHdr pfsChdr;
+         std::memcpy(&pfsChdr, pfsc.data(), sizeof(pfsChdr));
+ 
+-        num_blocks = (int)(pfsChdr.data_length / pfsChdr.block_sz2);
++        const u64 available = length - pfsc_offset;
++        if (pfsChdr.block_sz2 != 0x10000 || pfsChdr.data_length <= 0 ||
++            pfsChdr.block_offsets < 0 || static_cast<u64>(pfsChdr.block_offsets) >= available ||
++            static_cast<u64>(pfsChdr.data_length / pfsChdr.block_sz2) >=
++                (available - pfsChdr.block_offsets) / sizeof(u64)) {
++            failreason = "Invalid PKG filesystem block table";
++            return false;
++        }
++        num_blocks = static_cast<int>(pfsChdr.data_length / pfsChdr.block_sz2);
+         sectorMap.resize(num_blocks + 1); // 8 bytes, need extra 1 to get the last offset.
+ 
+         for (int i = 0; i < num_blocks + 1; i++) {
+@@ -299,6 +338,11 @@ bool PKG::Extract(const std::filesystem::path& filepath, const std::filesystem::
+     for (int i = 0; i < num_blocks; i++) {
+         const u64 sectorOffset = sectorMap[i];
+         const u64 sectorSize = sectorMap[i + 1] - sectorOffset;
++        if (sectorSize > 0x10000 || sectorOffset > length - pfsc_offset ||
++            sectorSize > length - pfsc_offset - sectorOffset) {
++            failreason = "Invalid PKG filesystem metadata sector";
++            return false;
++        }
+ 
+         compressedData.resize(sectorSize);
+         std::memcpy(compressedData.data(), pfsc.data() + sectorOffset, sectorSize);
+@@ -318,7 +362,7 @@ bool PKG::Extract(const std::filesystem::path& filepath, const std::filesystem::
+             occupied_blocks += 1;
+ 
+         if (i >= 1 && i <= occupied_blocks) { // Get all iNodes, gives type, file size and location.
+-            for (int p = 0; p < 0x10000; p += 0xA8) {
++            for (size_t p = 0; p + sizeof(Inode) <= decompressedData.size(); p += 0xA8) {
+                 Inode node;
+                 std::memcpy(&node, &decompressedData[p], sizeof(node));
+                 if (node.Mode == 0) {
+@@ -337,8 +381,15 @@ bool PKG::Extract(const std::filesystem::path& filepath, const std::filesystem::
+ 
+         if (uroot_reached) {
+             for (int i = 0; i < 0x10000; i += ent_size) {
+-                Dirent dirent;
+-                std::memcpy(&dirent, &decompressedData[i], sizeof(dirent));
++                Dirent dirent{};
++                const size_t left = decompressedData.size() - i;
++                if (left < offsetof(Dirent, name)) break;
++                std::memcpy(&dirent, &decompressedData[i], std::min(sizeof(dirent), left));
++                if (dirent.ino != 0 && (dirent.entsize < offsetof(Dirent, name) ||
++                    static_cast<size_t>(dirent.entsize) > left)) {
++                    failreason = "Invalid PKG filesystem root entry";
++                    return false;
++                }
+                 ent_size = dirent.entsize;
+                 if (dirent.ino != 0) {
+                     ndinode_counter++;
+@@ -366,26 +417,62 @@ bool PKG::Extract(const std::filesystem::path& filepath, const std::filesystem::
+         bool end_reached = false;
+         if (dinode_reached) {
+             for (int j = 0; j < 0x10000; j += ent_size) { // Skip the first parent and child.
+-                Dirent dirent;
+-                std::memcpy(&dirent, &decompressedData[j], sizeof(dirent));
++                Dirent dirent{};
++                const size_t left = decompressedData.size() - j;
++                if (left < offsetof(Dirent, name)) break;
++                std::memcpy(&dirent, &decompressedData[j], std::min(sizeof(dirent), left));
+ 
+                 // Stop here and continue the main loop
+                 if (dirent.ino == 0) {
+                     break;
+                 }
+ 
++                if (dirent.ino < 0 || static_cast<size_t>(dirent.ino) >= iNodeBuf.size() ||
++                    dirent.entsize < offsetof(Dirent, name) || static_cast<size_t>(dirent.entsize) > left ||
++                    dirent.namelen < 0 || static_cast<size_t>(dirent.namelen) > sizeof(dirent.name) ||
++                    static_cast<size_t>(dirent.namelen) > dirent.entsize - offsetof(Dirent, name)) {
++                    failreason = "Invalid PKG filesystem directory entry";
++                    return false;
++                }
+                 ent_size = dirent.entsize;
+                 auto& table = fsTable.emplace_back();
+                 table.name = std::string(dirent.name, dirent.namelen);
+                 table.inode = dirent.ino;
+                 table.type = dirent.type;
+ 
++                // A name that could leave the output folder ends the extraction.
++                if ((table.type == PFS_FILE || table.type == PFS_DIR) &&
++                    (table.name.empty() || table.name == "." || table.name == ".." ||
++                     table.name.find_first_of("/\\:") != std::string::npos ||
++                     table.name.find('\0') != std::string::npos)) {
++                    failreason = "Unsafe file name in PKG";
++                    return false;
++                }
++
+                 if (table.type == PFS_CURRENT_DIR) {
+-                    current_dir = extractPaths[table.inode];
++                    const auto parent = extractPaths.find(table.inode);
++                    if (parent == extractPaths.end()) {
++                        failreason = "Missing PKG filesystem directory";
++                        return false;
++                    }
++                    current_dir = parent->second;
+                 }
+-                extractPaths[table.inode] = current_dir / std::filesystem::path(table.name);
+ 
+                 if (table.type == PFS_FILE || table.type == PFS_DIR) {
++                    if (current_dir.empty()) {
++                        failreason = "Missing PKG filesystem root";
++                        return false;
++                    }
++                    extractPaths[table.inode] = current_dir / table.name;
++                    if (table.type == PFS_FILE) {
++                        const Inode& node = iNodeBuf[table.inode];
++                        if (node.Size < 0 || node.Size > static_cast<s64>(node.Blocks) * 0x10000 ||
++                            (node.Size + 0xFFFF) / 0x10000 != node.Blocks ||
++                            static_cast<u64>(node.loc) + node.Blocks >= sectorMap.size()) {
++                            failreason = "Invalid PKG filesystem file entry";
++                            return false;
++                        }
++                    }
+                     if (table.type == PFS_DIR) { // Create dir (and parents) safely.
+                         std::filesystem::create_directories(extractPaths[table.inode]);
+                     }
+@@ -399,7 +486,7 @@ bool PKG::Extract(const std::filesystem::path& filepath, const std::filesystem::
+             }
+         }
+     }
+-    return true;
++    return std::ranges::any_of(fsTable, [](const auto& entry) { return entry.type == PFS_FILE; });
+ }
+ 
+ void PKG::ExtractFiles(const int index) {
+@@ -408,17 +495,18 @@ void PKG::ExtractFiles(const int index) {
+     std::string inode_name = fsTable[index].name;
+ 
+     if (inode_type == PFS_FILE) {
+-        int sector_loc = iNodeBuf[inode_number].loc;
+-        int nblocks = iNodeBuf[inode_number].Blocks;
+-        int bsize = iNodeBuf[inode_number].Size;
++        u64 sector_loc = iNodeBuf[inode_number].loc;
++        u64 nblocks = iNodeBuf[inode_number].Blocks;
++        s64 bsize = iNodeBuf[inode_number].Size;
+ 
+         Common::FS::IOFile inflated;
+         inflated.Open(extractPaths[inode_number], Common::FS::FileAccessMode::Write);
++        if (!inflated.IsOpen()) throw std::runtime_error("Could not create an extracted file");
+ 
+         Common::FS::IOFile pkgFile; // Open the file for each iteration to avoid conflict.
+         pkgFile.Open(pkgpath, Common::FS::FileAccessMode::Read);
+ 
+-        int size_decompressed = 0;
++        s64 size_decompressed = 0;
+         std::vector<char> compressedData;
+         std::vector<char> decompressedData(0x10000);
+ 
+@@ -426,7 +514,7 @@ void PKG::ExtractFiles(const int index) {
+         std::vector<u8> pfsc(pfsc_buf_size);
+         std::vector<u8> pfs_decrypted(pfsc_buf_size);
+ 
+-        for (int j = 0; j < nblocks; j++) {
++        for (u64 j = 0; j < nblocks; j++) {
+             u64 sectorOffset =
+                 sectorMap[sector_loc + j]; // offset into PFSC_image and not pfs_image.
+             u64 sectorSize = sectorMap[sector_loc + j + 1] -
+@@ -435,11 +523,18 @@ void PKG::ExtractFiles(const int index) {
+             u64 currentSector1 =
+                 (pfsc_offset + sectorOffset) / 0x1000; // block size is 0x1000 for xts decryption.
+ 
+-            int sectorOffsetMask = (sectorOffset + pfsc_offset) & 0xFFFFF000;
+-            int previousData = (sectorOffset + pfsc_offset) - sectorOffsetMask;
++            const u64 sectorOffsetMask = (sectorOffset + pfsc_offset) & ~0xFFFull;
++            const u64 previousData = (sectorOffset + pfsc_offset) - sectorOffsetMask;
+ 
+-            pkgFile.Seek(fileOffset - previousData);
+-            pkgFile.Read(pfsc);
++            if (sectorOffset > pkgSize - pkgheader.pfs_image_offset - pfsc_offset ||
++                sectorSize > 0x10000 || sectorSize > pkgSize - fileOffset ||
++                !pkgFile.Seek(fileOffset - previousData)) {
++                throw std::runtime_error("Invalid PKG filesystem data sector");
++            }
++            const u64 readSize = (previousData + sectorSize + 0xFFF) & ~0xFFFull;
++            if (pkgFile.ReadRaw<u8>(pfsc.data(), readSize) != readSize) {
++                throw std::runtime_error("Incomplete PKG filesystem data sector");
++            }
+ 
+             PKG::crypto.decryptPFS(dataKey, tweakKey, pfsc, pfs_decrypted, currentSector1);
+ 
+@@ -453,15 +548,21 @@ void PKG::ExtractFiles(const int index) {
+ 
+             size_decompressed += 0x10000;
+ 
++            u64 written;
+             if (j < nblocks - 1) {
+-                inflated.WriteRaw<u8>(decompressedData.data(), decompressedData.size());
++                written = decompressedData.size();
+             } else {
+                 // This is to remove the zeros at the end of the file.
+-                const u32 write_size = decompressedData.size() - (size_decompressed - bsize);
+-                inflated.WriteRaw<u8>(decompressedData.data(), write_size);
++                written = decompressedData.size() - static_cast<u64>(size_decompressed - bsize);
++            }
++            if (inflated.WriteRaw<u8>(decompressedData.data(), written) != written) {
++                throw std::runtime_error("Could not write the extracted file");
+             }
++            g_bytes_done += written;
++            PkgReportBytes(false);
+         }
+         pkgFile.Close();
++        if (!inflated.Flush()) throw std::runtime_error("Could not save the extracted file");
+         inflated.Close();
+     }
+ }
+diff --git a/src/core/file_format/pkg.h b/src/core/file_format/pkg.h
+index 8faffe3..1742704 100644
+--- a/src/core/file_format/pkg.h
++++ b/src/core/file_format/pkg.h
+@@ -97,6 +97,8 @@ struct PKGEntry {
+ };
+ static_assert(sizeof(PKGEntry) == 32);
+ 
++void PkgReportBytes(bool force);
++
+ class PKG {
+ public:
+     PKG();
+@@ -104,6 +106,8 @@ public:
+ 
+     bool Open(const std::filesystem::path& filepath, std::string& failreason);
+     void ExtractFiles(const int index);
++    // Bytes of the files `indices` will write (bb-pkg-tool progress).
++    u64 GetTotalFileBytes(const std::vector<int>& indices);
+     bool Extract(const std::filesystem::path& filepath, const std::filesystem::path& extract,
+                  std::string& failreason);
+ 
+diff --git a/src/pkg_tool/lib.cpp b/src/pkg_tool/lib.cpp
+index 0b410e2..1a3ab10 100644
+--- a/src/pkg_tool/lib.cpp
++++ b/src/pkg_tool/lib.cpp
+@@ -48,6 +48,8 @@ std::optional<std::string> ExtractPkg(const std::filesystem::path& pkg_path,
+         for (uint32_t i = 0; i < total; ++i) list.push_back(static_cast<int>(i));
+     }
+ 
++    pkg.GetTotalFileBytes(list);
++    PkgReportBytes(true);
+     uint32_t extracted = 0;
+     for (int idx : list) {
+         try {
+@@ -60,6 +62,7 @@ std::optional<std::string> ExtractPkg(const std::filesystem::path& pkg_path,
+         ++extracted;
+         if (progress_cb) progress_cb(extracted, list.size());
+     }
++    PkgReportBytes(true);
+     return std::nullopt;
+ }
+ 

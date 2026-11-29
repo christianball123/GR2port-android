@@ -33,6 +33,10 @@ std::optional<Game> Find();
 /// Whether folder holds a dump of the game or of its update, checked or not.
 bool HoldsGame(const std::filesystem::path& folder);
 
+#ifdef __ANDROID__
+std::string ValidateImport(const std::filesystem::path& folder);
+#endif
+
 /// Holds the user folder for this process: copies of the game share its saves and its log. When
 /// another copy holds it, tells the player and returns false.
 bool HoldUserFolder();
