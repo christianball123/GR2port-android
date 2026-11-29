@@ -85,4 +85,12 @@ The build uses CMake, Ninja, Android NDK r30, JDK 17, Android SDK Platform 36, B
 
 Include the commit or APK build, device model, Android version, Vulkan driver, and steps to reproduce when reporting a problem. Keep game dumps, saves, and signing material out of Git. Use the Android build guide for smoke tests and benchmark commands. [Repository instructions](AGENTS.md) | [Upstream sync guide](docs/upstream.md)
 
-GR2port is licensed under GPL-2.0-or-later. [License](LICENSE) | [Desktop setup and controls](https://github.com/junminlee2004/GR2port/blob/main/README.md)
+## Credits and licenses
+
+- Junmin Lee and the desktop GR2port contributors developed the port and Vulkan renderer used here. The desktop project credits shadPS4 and GR2fork for its codebase and research tools. [Desktop GR2port and controls](https://github.com/junminlee2004/GR2port) · [shadPS4](https://github.com/shadps4-emu/shadps4) · [GR2fork](https://github.com/junminlee2004/GR2fork)
+- FEXCore runs the game's x86-64 code on ARM64. Uncharted Android supplied the Android build patches, and shadPS4 ARM64 supplied the reference FEXCore smoke test. [FEX](https://github.com/FEX-Emu/FEX) · [Uncharted Android](https://github.com/revvv991/uncharted-android) · [shadPS4 ARM64](https://github.com/zenithblue-oss/shadps4-arm64)
+- The Android build uses SDL and FFmpeg. Turnip builds use Mesa's Vulkan driver and libadrenotools to load it. [SDL](https://www.libsdl.org/) · [FFmpeg](https://ffmpeg.org/) · [Mesa](https://mesa3d.org/) · [libadrenotools](https://github.com/bylaws/libadrenotools)
+- The FPKG importer uses ps4-pkg-tool. Its byte-progress and 64-bit offset changes are based on Bloodborne-Android's package tool patch. [ps4-pkg-tool](https://github.com/xXJSONDeruloXx/ps4-pkg-tools) · [Bloodborne-Android](https://github.com/ducvd89/Bloodborne-Android) · [Package tool notice](android/app/ps4-pkg-tool-license.txt)
+- The Snapdragon GSR 2 shaders are adapted from Qualcomm Innovation Center's reference implementation. [Snapdragon GSR](https://github.com/SnapdragonStudios/snapdragon-gsr) · [GSR 2 license](android/app/gsr2-license.txt)
+
+GR2port is licensed under GPL-2.0-or-later. [License](LICENSE)
