@@ -19,6 +19,10 @@
 #include "core/recompiled/recompiled.h"
 #include "core/tls.h"
 
+#ifdef GR2_ANDROID_FEX
+#include "guest/host_import.h"
+#endif
+
 // The only platform code of this folder. Gives the host pages that hold [addr, addr + size) read
 // and write access, and execute access too when asked. False when the host refused.
 #ifdef _WIN32
@@ -312,7 +316,11 @@ void Reroute(const NameSite& site, u64 base) {
 // resolved slot again when later modules load, so the guard stays in place.
 bool InstallFreeGuard(u64 base) {
     const u64 slot = base + (FreeSlot - ListingBase);
+#ifdef GR2_ANDROID_FEX
+    static const u64 guard = Core::AndroidGuest::ImportAddress<&FreeGuard>("Online FreeGuard");
+#else
     const u64 guard = reinterpret_cast<u64>(HOST_CALL(FreeGuard));
+#endif
     const u64 current = *reinterpret_cast<volatile u64*>(slot);
     if (current == guard) {
         // Never taken over as the function to pass on to: every free would then call itself.

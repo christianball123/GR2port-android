@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstring>
 #include <utility>
 
 #ifdef _MSC_VER
@@ -12,10 +13,7 @@
 #pragma intrinsic(__umulh)
 #pragma intrinsic(_umul128)
 #pragma intrinsic(_udiv128)
-#else
 #endif
-#else
-#include <cstring>
 #endif
 
 #include "common/types.h"
@@ -52,7 +50,21 @@ namespace Common {
 }
 
 [[nodiscard]] static inline u64 GetFixedPoint64Factor(u64 numerator, u64 divisor) {
-#ifdef __SIZEOF_INT128__
+#if defined(_MSC_VER) && defined(__clang__) && defined(_M_X64)
+    // Older clang-cl runtimes may omit __udivti3. Compute the fractional bits directly.
+    u64 remainder = numerator % divisor;
+    u64 result = 0;
+    for (unsigned i = 0; i < 64; ++i) {
+        const bool carry = (remainder >> 63) != 0;
+        remainder <<= 1;
+        const bool bit = carry || remainder >= divisor;
+        if (bit) {
+            remainder -= divisor;
+        }
+        result = (result << 1) | bit;
+    }
+    return result;
+#elif defined(__SIZEOF_INT128__)
     const auto base = static_cast<unsigned __int128>(numerator) << 64ULL;
     return static_cast<u64>(base / divisor);
 #elif defined(_M_X64) || defined(_M_ARM64)

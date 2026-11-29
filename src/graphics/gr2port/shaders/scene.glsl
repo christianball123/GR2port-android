@@ -503,12 +503,14 @@ bool Loadable(uint64_t vertices, uint bones, uint64_t skin, uint64_t palette) {
     return vertices != 0ul && (bones == 0u || (skin != 0ul && palette != 0ul));
 }
 
+const uint Cascades = 3u;
+const uint CasterTables = 3u;
+
 struct Caster {
-    mat4 world;
+    mat4 clip_from_model[Cascades];
     uint64_t vertices;
     uint stride;
     uint position;
-    uint table;
     uint texture;
     uint texcoord;
     float alpha_reference;
@@ -521,8 +523,6 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Ca
     Caster casters[];
 };
 
-const uint Cascades = 3u;
-const uint CasterTables = 3u;
 const uint MaxOccluders = 64u;
 const uint LightGridColumns = 60u;
 const uint LightGridRows = 36u;

@@ -1232,7 +1232,7 @@ s32 PS4_SYSV_ABI sceFontCreateRendererWithEdition(const OrbisFontMem* memory,
                     if (!create_fn) {
                         rc = ORBIS_FONT_ERROR_FATAL;
                     } else {
-                        rc = create_fn(renderer_mem);
+                        rc = Core::Recompiled::Call(create_fn, renderer_mem);
                         if (rc == ORBIS_OK) {
                             s32 sdk_version = 0;
                             u32 sdk_version_u32 = 0;
@@ -1386,7 +1386,8 @@ s32 PS4_SYSV_ABI sceFontCreateString(const OrbisFontMem* fontMemory,
 
     for (size_t parsed = 0; parsed < kMaxParsedStringCharacters; ++parsed) {
         std::memset(&parse_result, 0, sizeof(parse_result));
-        parser_state = fontTextSource->textParser(fontTextSource, &text_order, &parse_result);
+        parser_state = Core::Recompiled::Call(fontTextSource->textParser, fontTextSource,
+                                              &text_order, &parse_result);
 
         if (parser_state == kTextParserResultFontCode) {
             auto char_font =
@@ -1558,7 +1559,7 @@ s32 PS4_SYSV_ABI sceFontDestroyRenderer(OrbisFontRenderer* pRenderer) {
             if (destroy_fn_ptr == kFtRendererDestroyFnAddr) {
                 destroy_fn = &Libraries::FontFt::Internal::FtRendererDestroy;
             }
-            rc = destroy_fn ? destroy_fn(renderer) : ORBIS_FONT_ERROR_FATAL;
+            rc = destroy_fn ? Core::Recompiled::Call(destroy_fn, renderer) : ORBIS_FONT_ERROR_FATAL;
         }
 
         renderer->selection = nullptr;

@@ -30,6 +30,31 @@ OrbisFiberContext* GetFiberContext() {
     return Core::GetTcbBase()->tcb_fiber;
 }
 
+#ifdef GR2_ANDROID_FEX
+static thread_local OrbisFiberContext thread_fiber_context{};
+
+static void ResumeFiber(OrbisFiber* fiber, u64 argument) {
+    using namespace Core::AndroidGuest;
+    if (auto* context = fiber->context) {
+        if (context->resume_argument) {
+            *context->resume_argument = argument;
+            context->resume_argument = nullptr;
+        }
+        ResumeGuestFiber(context->guest_registers);
+        return;
+    }
+    StartGuestFiber(reinterpret_cast<VAddr>(fiber->entry), fiber->arg_on_initialize, argument,
+                    fiber->context_start, fiber->size_context, fiber->flags & FiberFlags::SetFpuRegs);
+}
+
+static void SuspendFiber(OrbisFiber* fiber, u64* resume_argument) {
+    if (fiber->context == nullptr) {
+        fiber->context = new OrbisFiberContext{};
+    }
+    fiber->context->resume_argument = resume_argument;
+    Core::AndroidGuest::SaveGuestFiber(fiber->context->guest_registers);
+}
+#else
 // Recompiled mode: a fiber's first code, on its own host stack. As _sceFiberSwitchEntry, it
 // makes the fiber it was switched from idle and calls the entry, which must not return.
 static void RecompiledFiberMain(void* arg) {
@@ -62,6 +87,7 @@ static void RecompiledSwitchToFiber(Core::Recompiled::HostFiber& from, OrbisFibe
     ctx->arg_on_run_to = arg_on_run_to;
     from.SwitchTo(*fiber->host_fiber);
 }
+#endif
 
 #ifdef _WIN32
 struct FiberStack {
@@ -130,6 +156,7 @@ static void ReleaseStack(const OrbisFiber* fiber) {
 #endif
 }
 
+#ifndef GR2_ANDROID_FEX
 extern "C" s32 PS4_SYSV_ABI _sceFiberSetJmp(OrbisFiberContext* ctx) asm("_sceFiberSetJmp");
 extern "C" s32 PS4_SYSV_ABI _sceFiberLongJmp(OrbisFiberContext* ctx) asm("_sceFiberLongJmp");
 extern "C" void PS4_SYSV_ABI _sceFiberSwitchEntry(OrbisFiberData* data,
@@ -141,6 +168,7 @@ extern "C" void __attribute__((used)) PS4_SYSV_ABI _sceFiberForceQuit(u64 ret) {
     g_ctx->return_val = ret;
     _sceFiberLongJmp(g_ctx);
 }
+#endif
 
 void PS4_SYSV_ABI _sceFiberCheckStackOverflow(OrbisFiberContext* ctx) {
     OrbisFiber* fiber = ctx->current_fiber;
@@ -186,6 +214,7 @@ s32 PS4_SYSV_ABI _sceFiberAttachContext(OrbisFiber* fiber, void* addr_context, u
     return ORBIS_OK;
 }
 
+#ifndef GR2_ANDROID_FEX
 void PS4_SYSV_ABI _sceFiberSwitchToFiber(OrbisFiber* fiber, u64 arg_on_run_to,
                                          OrbisFiberContext* ctx) {
     OrbisFiberContext* fiber_ctx = fiber->context;
@@ -254,6 +283,7 @@ void PS4_SYSV_ABI _sceFiberTerminate(OrbisFiber* fiber, u64 arg_on_return, Orbis
     _sceFiberLongJmp(ctx);
     __builtin_trap();
 }
+#endif
 
 s32 PS4_SYSV_ABI sceFiberInitializeImpl(OrbisFiber* fiber, const char* name, OrbisFiberEntry entry,
                                         u64 arg_on_initialize, void* addr_context, u64 size_context,
@@ -366,8 +396,13 @@ s32 PS4_SYSV_ABI sceFiberFinalize(OrbisFiber* fiber) {
     if (fiber->addr_context) {
         ReleaseStack(fiber);
     }
+#ifdef GR2_ANDROID_FEX
+    delete fiber->context;
+    fiber->context = nullptr;
+#else
     delete fiber->host_fiber;
     fiber->host_fiber = nullptr;
+#endif
     return ORBIS_OK;
 }
 
@@ -396,11 +431,25 @@ s32 PS4_SYSV_ABI sceFiberRunImpl(OrbisFiber* fiber, void* addr_context, u64 size
         }
     }
 
+#ifdef GR2_ANDROID_FEX
+    if (fiber->addr_context == nullptr) {
+        return ORBIS_FIBER_ERROR_INVALID;
+    }
+#endif
     FiberState expected = FiberState::Idle;
     if (!fiber->state.compare_exchange_strong(expected, FiberState::Run)) {
         return ORBIS_FIBER_ERROR_STATE;
     }
 
+#ifdef GR2_ANDROID_FEX
+    auto& ctx = thread_fiber_context;
+    ctx.current_fiber = fiber;
+    ctx.resume_argument = arg_on_return;
+    Core::AndroidGuest::SaveGuestFiber(ctx.guest_registers);
+    ctx.rbp = ctx.guest_registers.rbp;
+    tcb->tcb_fiber = &ctx;
+    ResumeFiber(fiber, arg_on_run_to);
+#else
     OrbisFiberContext ctx{};
     ctx.current_fiber = fiber;
     ctx.prev_fiber = nullptr;
@@ -454,6 +503,7 @@ s32 PS4_SYSV_ABI sceFiberRunImpl(OrbisFiber* fiber, void* addr_context, u64 size
     }
 
     tcb->tcb_fiber = nullptr;
+#endif
     return ORBIS_OK;
 }
 
@@ -482,12 +532,24 @@ s32 PS4_SYSV_ABI sceFiberSwitchImpl(OrbisFiber* fiber, void* addr_context, u64 s
         }
     }
 
+#ifdef GR2_ANDROID_FEX
+    if (fiber->addr_context == nullptr) {
+        return ORBIS_FIBER_ERROR_INVALID;
+    }
+#endif
     FiberState expected = FiberState::Idle;
     if (!fiber->state.compare_exchange_strong(expected, FiberState::Run)) {
         return ORBIS_FIBER_ERROR_STATE;
     }
 
     OrbisFiber* cur_fiber = g_ctx->current_fiber;
+#ifdef GR2_ANDROID_FEX
+    _sceFiberCheckStackOverflow(g_ctx);
+    SuspendFiber(cur_fiber, arg_on_run);
+    g_ctx->current_fiber = fiber;
+    ResumeFiber(fiber, arg_on_run_to);
+    cur_fiber->state = FiberState::Idle;
+#else
     if (Core::Recompiled::Enabled()) {
         // As _sceFiberSwitch, on the fibers' own host stacks.
         _sceFiberCheckStackOverflow(g_ctx);
@@ -519,6 +581,7 @@ s32 PS4_SYSV_ABI sceFiberSwitchImpl(OrbisFiber* fiber, void* addr_context, u64 s
     if (arg_on_run) {
         *arg_on_run = g_ctx->arg_on_run_to;
     }
+#endif
 
     return ORBIS_OK;
 }
@@ -544,6 +607,17 @@ s32 PS4_SYSV_ABI sceFiberReturnToThread(u64 arg_on_return, u64* arg_on_run) {
     }
 
     OrbisFiber* cur_fiber = g_ctx->current_fiber;
+#ifdef GR2_ANDROID_FEX
+    _sceFiberCheckStackOverflow(g_ctx);
+    SuspendFiber(cur_fiber, arg_on_run);
+    if (g_ctx->resume_argument) {
+        *g_ctx->resume_argument = arg_on_return;
+    }
+    Core::GetTcbBase()->tcb_fiber = nullptr;
+    Core::AndroidGuest::ResumeGuestFiber(g_ctx->guest_registers);
+    cur_fiber->state = FiberState::Idle;
+    return ORBIS_OK;
+#else
     if (Core::Recompiled::Enabled()) {
         // As _sceFiberTerminate: back to the side that runs the fiber, from its own host stack.
         _sceFiberCheckStackOverflow(g_ctx);
@@ -580,6 +654,7 @@ s32 PS4_SYSV_ABI sceFiberReturnToThread(u64 arg_on_return, u64* arg_on_run) {
 
     _sceFiberTerminate(cur_fiber, arg_on_return, g_ctx);
     __builtin_trap();
+#endif
 }
 
 s32 PS4_SYSV_ABI sceFiberGetInfo(OrbisFiber* fiber, OrbisFiberInfo* fiber_info) {

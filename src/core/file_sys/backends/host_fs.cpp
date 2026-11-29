@@ -88,7 +88,9 @@ bool HostFile::IsOpen() const {
 }
 
 void HostFile::Stat(FileStat& out) {
-    m_file.Flush();
+    if (m_file.GetAccessMode() != Common::FS::FileAccessMode::Read) {
+        m_file.Flush();
+    }
     const auto info = m_file.GetInfo();
     out = info ? MakeFileStat(*info, m_inode) : FileStat{};
 }

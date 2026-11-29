@@ -23,6 +23,7 @@ struct GraphicsPipelineInfo {
     std::span<const u32> geometry;
     /// None for a depth-only pipeline.
     std::span<const u32> fragment;
+    const vk::SpecializationInfo* fragment_specialization = nullptr;
     /// Undefined for no colour attachment. colors, when not empty, replaces it with several.
     vk::Format color = vk::Format::eUndefined;
     std::span<const vk::Format> colors;
@@ -89,7 +90,8 @@ Pipeline CreateComputePipeline(const Device& device, std::span<const u32> code,
 void DestroyPipeline(const Device& device, Pipeline& pipeline);
 
 /// Pipelines made together on all the CPU's threads: Add notes a pipeline with a copy of its
-/// states, and Build makes every pipeline noted. The shader code stays in use until Build returns.
+/// states, and Build makes every pipeline noted. Shader code and specialization data stay in use
+/// until Build returns.
 class PipelineBatch {
 public:
     explicit PipelineBatch(const Device& device);

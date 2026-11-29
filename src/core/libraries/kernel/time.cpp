@@ -570,11 +570,15 @@ s32 PS4_SYSV_ABI sceKernelSettimeofday(OrbisKernelTimeval* _tv, OrbisKernelTimez
     return ret;
 }
 
-void RegisterTime(Core::Loader::SymbolsResolver* sym) {
+void InitializeTime() {
     clock = std::make_unique<Common::NativeClock>();
     initial_ptc = clock->GetUptime();
     network_boottime = std::chrono::system_clock::now();
     initial_uptime = std::chrono::steady_clock::now();
+}
+
+void RegisterTime(Core::Loader::SymbolsResolver* sym) {
+    InitializeTime();
 
     // POSIX
     LIB_FUNCTION("NhpspxdjEKU", "libkernel", 1, "libkernel", posix_nanosleep);

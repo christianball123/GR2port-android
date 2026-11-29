@@ -1,0 +1,19 @@
+diff --git a/org/libsdl/app/SDLControllerManager.java b/org/libsdl/app/SDLControllerManager.java
+--- a/org/libsdl/app/SDLControllerManager.java
++++ b/org/libsdl/app/SDLControllerManager.java
+@@ -349,4 +349,4 @@ class SDLJoystickHandler {
+-    protected SDLJoystick getJoystick(int device_id) {
++    protected synchronized SDLJoystick getJoystick(int device_id) {
+         for (SDLJoystick joystick : mJoysticks) {
+             if (joystick.device_id == device_id) {
+                 return joystick;
+@@ -361,7 +361,8 @@ class SDLJoystickHandler {
+      * @return if given event was processed.
+      */
+-    synchronized boolean handleMotionEvent(MotionEvent event) {
++    boolean handleMotionEvent(MotionEvent event) {
+         int actionPointerIndex = event.getActionIndex();
+         int action = event.getActionMasked();
+         if (action == MotionEvent.ACTION_MOVE) {
++            // Native joystick polling enters Java with SDL's joystick lock held.
+             SDLJoystick joystick = getJoystick(event.getDeviceId());

@@ -111,7 +111,8 @@ std::array<float, 2> PadRightStick() {
     const u64 user = Load<u64>(g_module_base + PadUser - Hooks::CodeBase);
     const auto state_of =
         reinterpret_cast<PadStateFunction>(Load<u64>(Load<u64>(manager) + PadState));
-    const u64 state = state_of(manager, user, (user & 0xff00000000ULL) != 0 ? 1 : 0);
+    const u64 state =
+        Core::Recompiled::Call(state_of, manager, user, (user & 0xff00000000ULL) != 0 ? 1 : 0);
     return Load<std::array<float, 2>>(state + StateRightStick);
 }
 
@@ -156,14 +157,14 @@ u64 PS4_SYSV_ABI OnComicPage(u64 page) {
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_module_base = module_base;
     const void* original = nullptr;
-    if (Hooks::Replace(module_base, Tilt, c, capacity, reinterpret_cast<const void*>(&OnTilt),
+    if (Hooks::Replace(module_base, Tilt, c, capacity, Hooks::HostTarget(&OnTilt),
                        &original) != Hooks::Result::Hooked) {
         LOG_ERROR(Render_Vulkan, "GR2port: the menu tilt is not the expected code");
         return false;
     }
     g_tilt = reinterpret_cast<TiltFunction>(const_cast<void*>(original));
     if (Hooks::Replace(module_base, ComicPage, c, capacity,
-                       reinterpret_cast<const void*>(&OnComicPage),
+                       Hooks::HostTarget(&OnComicPage),
                        &original) != Hooks::Result::Hooked) {
         LOG_ERROR(Render_Vulkan, "GR2port: the comic page's tilt is not the expected code");
         return false;

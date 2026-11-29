@@ -200,6 +200,14 @@ Values FromJson(const json& root) {
     }
     const auto it = root.find(Section);
     if (it == root.end() || !it->is_object()) {
+#ifdef __ANDROID__
+        values.display.fullscreen = true;
+        values.game.render_size = "544p";
+        const auto preset = std::ranges::find(Presets, "low", &Preset::key);
+        if (preset != Presets.end()) {
+            values.graphics = FromPreset(*preset);
+        }
+#endif
         return values;
     }
     const json& section = *it;

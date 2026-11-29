@@ -294,7 +294,7 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
     g_module_base = module_base;
     const void* original = nullptr;
-    if (Hooks::Replace(module_base, Play, c, capacity, reinterpret_cast<const void*>(&OnPlay),
+    if (Hooks::Replace(module_base, Play, c, capacity, Hooks::HostTarget(&OnPlay),
                        &original) != Hooks::Result::Hooked) {
         LOG_ERROR(Render_Vulkan, "GR2port: the motions' play is not the expected code");
         return false;
@@ -308,7 +308,7 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         !Hooks::Hooked(
             Hooks::ObserveEntry(module_base, EventsCleared, c, capacity, &OnEventsCleared, 0)) ||
         Hooks::Replace(module_base, EventsEnded, c, capacity,
-                       reinterpret_cast<const void*>(&OnEventsEnded),
+                       Hooks::HostTarget(&OnEventsEnded),
                        &events_ended) != Hooks::Result::Hooked) {
         LOG_ERROR(Render_Vulkan, "GR2port: the motions' events are not the expected code");
         return false;

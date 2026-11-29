@@ -50,7 +50,10 @@ constexpr VAddr USER_MIN = 0x7000000000ULL;
 constexpr VAddr SYSTEM_RESERVED_MAX = 0xFFFFFFFFFULL;
 constexpr VAddr USER_MIN = 0x1000000000ULL;
 #endif
-#if defined(__linux__)
+#if defined(__ANDROID__)
+// Leave the upper half of a 39-bit Android userspace for native mappings.
+constexpr VAddr USER_MAX = 0x3FFFFFFFFFULL;
+#elif defined(__linux__)
 // Linux maps the GR2port executable around here, so limit the user maximum
 constexpr VAddr USER_MAX = 0x54FFFFFFFFFFULL;
 #elif defined(__FreeBSD__)
@@ -725,7 +728,11 @@ struct AddressSpace::Impl {
             mmap(reinterpret_cast<void*>(USER_MIN), user_size, protection_flags, map_flags, -1, 0));
 #else
         const auto virtual_size = system_managed_size + system_reserved_size + user_size;
-#if defined(ARCH_X86_64) && !defined(__FreeBSD__)
+#if defined(__ANDROID__) || (defined(ARCH_X86_64) && !defined(__FreeBSD__))
+#ifdef __ANDROID__
+        // A native thread can map memory after we read /proc/self/maps.
+        map_flags = (map_flags & ~MAP_FIXED) | MAP_FIXED_NOREPLACE;
+#endif
 #ifdef __linux__
         // The space goes around what the host maps in it already: the address space that CUDA
         // reserves when DLSS starts it before the space is made.
@@ -736,10 +743,24 @@ struct AddressSpace::Impl {
         pieces -= host_ranges;
         auto virtual_base = reinterpret_cast<u8*>(SYSTEM_MANAGED_MIN);
         for (const auto& piece : pieces) {
-            if (mmap(reinterpret_cast<void*>(piece.lower()), piece.upper() - piece.lower(),
-                     protection_flags, map_flags, -1, 0) == MAP_FAILED) {
-                virtual_base = static_cast<u8*>(MAP_FAILED);
+            auto* const base = reinterpret_cast<void*>(piece.lower());
+            const auto size = piece.upper() - piece.lower();
+            auto* const mapped = mmap(base, size, protection_flags, map_flags, -1, 0);
+            if (mapped == base) {
+                continue;
             }
+#ifdef __ANDROID__
+            if (mapped != MAP_FAILED) {
+                // Older kernels may treat MAP_FIXED_NOREPLACE as an address hint.
+                munmap(mapped, size);
+                errno = EEXIST;
+            }
+            LOG_CRITICAL(Kernel_Vmm, "Cannot reserve Android guest range {:#x}-{:#x}: {}",
+                         piece.lower(), piece.upper(), strerror(errno));
+            throw std::bad_alloc{};
+#else
+            virtual_base = static_cast<u8*>(MAP_FAILED);
+#endif
         }
         system_managed_base = virtual_base;
         system_reserved_base = reinterpret_cast<u8*>(SYSTEM_RESERVED_MIN);

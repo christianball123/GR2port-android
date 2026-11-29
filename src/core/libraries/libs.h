@@ -10,9 +10,17 @@
 void LinkSymbolImpl(Core::Loader::SymbolsResolver* sym, char const* nid, char const* lib,
                     u16 libversion, char const* mod, u64 symbol, Core::Loader::SymbolType sym_type);
 
+#ifdef GR2_ANDROID_FEX
+#include "guest/host_import.h"
+
+#define LIB_FUNCTION(nid, lib, libversion, mod, function)                                         \
+    LinkSymbolImpl(sym, nid, lib, libversion, mod, Core::AndroidGuest::ImportAddress<function>(nid), \
+                   Core::Loader::SymbolType::Function)
+#else
 #define LIB_FUNCTION(nid, lib, libversion, mod, function)                                          \
     LinkSymbolImpl(sym, nid, lib, libversion, mod, reinterpret_cast<u64>(HOST_CALL(function)),     \
                    Core::Loader::SymbolType::Function)
+#endif
 
 #define LIB_OBJ(nid, lib, libversion, mod, obj)                                                    \
     LinkSymbolImpl(sym, nid, lib, libversion, mod, reinterpret_cast<u64>(obj),                     \

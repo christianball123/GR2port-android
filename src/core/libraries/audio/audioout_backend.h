@@ -16,6 +16,9 @@ public:
     virtual void Output(void* ptr) = 0;
 
     virtual void SetVolume(const std::array<int, 8>& ch_volumes) = 0;
+#ifdef __ANDROID__
+    virtual u64 GetSubmittedBlocks() const { return 0; }
+#endif
 };
 
 class AudioOutBackend {
@@ -28,6 +31,9 @@ public:
 
 class SDLAudioOut final : public AudioOutBackend {
 public:
+#ifdef __ANDROID__
+    static void WatchAndroidLifecycle();
+#endif
     std::unique_ptr<PortBackend> Open(PortOut& port) override;
 };
 

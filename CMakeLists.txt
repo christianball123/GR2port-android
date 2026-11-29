@@ -43,6 +43,7 @@ option(ENABLE_SYSTEM_LIBRARIES "Enable building against system libraries" OFF)
 # Recompiled mode: the game runs from the C recompiled from its executable, and a CPU runtime
 # library executes every other guest instruction. CPU_RUNTIME_DIR is a checkout of that library.
 option(ENABLE_RECOMPILED_MODE "Build recompiled mode (needs CPU_RUNTIME_DIR)" OFF)
+option(GR2_ANDROID_FEX "Build the experimental FEX guest backend for Android" OFF)
 set(CPU_RUNTIME_DIR "" CACHE PATH "The CPU runtime library's checkout, for recompiled mode")
 
 # First, determine whether to use CMAKE_OSX_ARCHITECTURES or CMAKE_SYSTEM_PROCESSOR.
@@ -271,6 +272,10 @@ if (ENABLE_SYSTEM_LIBRARIES)
     list(POP_BACK CMAKE_MODULE_PATH)
 endif()
 
+if (ANDROID)
+    include(android/cmake/Dependencies.cmake)
+    set(ENABLE_GR2_FSR3 OFF)
+endif()
 add_subdirectory(externals)
 include_directories(src)
 
@@ -1022,6 +1027,8 @@ if (ARCHITECTURE STREQUAL "x86_64")
              src/core/cpu_patches.cpp
              src/core/cpu_patches.h
              ${FIBER_LIB})
+elseif (GR2_ANDROID_FEX)
+    list(APPEND CORE src/core/libraries/fiber/fiber.cpp)
 endif()
 
 set(GRAPHICS src/graphics/amdgpu/pixel_format.cpp
@@ -1089,11 +1096,12 @@ add_custom_command(
     OUTPUT
         "${SHADNET_PROTO_OUT}/shadnet.pb.cc"
         "${SHADNET_PROTO_OUT}/shadnet.pb.h"
-    COMMAND protobuf::protoc
+    COMMAND $<TARGET_FILE:protobuf::protoc>
         "--proto_path=${CMAKE_CURRENT_SOURCE_DIR}/src/shadnet"
         "--cpp_out=${SHADNET_PROTO_OUT}"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shadnet/shadnet.proto"
     DEPENDS
+        protobuf::protoc
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shadnet/shadnet.proto"
     COMMENT "Generating shadnet protobuf sources"
     VERBATIM
@@ -1111,7 +1119,42 @@ endif()
 
 if(NOT ENABLE_TESTS)
 
-add_executable(gr2port
+if (ANDROID)
+    add_library(gr2port SHARED)
+    target_sources(gr2port PRIVATE android/app/renderer_smoke.cpp)
+    set(GR2_ANDROID_ADRENOTOOLS_DIR "" CACHE PATH "Optional libadrenotools checkout")
+    if (GR2_ANDROID_ADRENOTOOLS_DIR)
+        add_subdirectory("${GR2_ANDROID_ADRENOTOOLS_DIR}" adrenotools EXCLUDE_FROM_ALL)
+        add_library(gr2_android_turnip STATIC android/app/turnip.cpp)
+        target_include_directories(gr2_android_turnip PRIVATE ${PROJECT_SOURCE_DIR})
+        target_link_libraries(gr2_android_turnip PRIVATE adrenotools SDL3::Headers Vulkan::Headers fmt::fmt)
+        target_link_libraries(gr2port PRIVATE gr2_android_turnip)
+        set_property(SOURCE src/graphics/gr2port/device.cpp APPEND PROPERTY
+                     COMPILE_DEFINITIONS GR2_ANDROID_TURNIP=1)
+    endif()
+    if (ANDROID_ABI STREQUAL "arm64-v8a")
+        # Xbyak emits code for the PS4 guest.
+        target_compile_definitions(gr2port PRIVATE XBYAK64)
+    endif()
+else()
+    add_executable(gr2port)
+endif()
+if (GR2_ANDROID_FEX)
+    if (ENABLE_RECOMPILED_MODE)
+        message(FATAL_ERROR "Select either GR2_ANDROID_FEX or ENABLE_RECOMPILED_MODE")
+    endif()
+    add_subdirectory(android/guest)
+    list(REMOVE_ITEM CORE src/core/recompiled/recompiled.cpp)
+    target_sources(gr2port PRIVATE android/guest/recompiled_fex.cpp
+        android/guest/fex_fibers.cpp android/guest/fiber_arm64.S)
+    target_link_libraries(gr2port PRIVATE gr2_android_guest)
+    target_compile_definitions(gr2port PRIVATE GR2_ANDROID_FEX=1)
+    add_executable(gr2-fex-import-smoke EXCLUDE_FROM_ALL android/guest/import_smoke.cpp)
+    target_include_directories(gr2-fex-import-smoke PRIVATE android)
+    target_compile_definitions(gr2-fex-import-smoke PRIVATE GR2_ANDROID_FEX=1)
+    target_link_libraries(gr2-fex-import-smoke PRIVATE gr2port fmt::fmt)
+endif()
+target_sources(gr2port PRIVATE
     ${AUDIO_CORE}
     ${IMGUI}
     ${INPUT}
@@ -1248,7 +1291,11 @@ if (WIN32)
 
     # The catcher names the functions in its stacks from a table in the executable's file
     if (MSVC)
-        target_link_options(gr2port PRIVATE /DEBUG:SYMTAB)
+        include(CheckLinkerFlag)
+        check_linker_flag(CXX "/DEBUG:SYMTAB" GR2_LINKER_SUPPORTS_DEBUG_SYMTAB)
+        if (GR2_LINKER_SUPPORTS_DEBUG_SYMTAB)
+            target_link_options(gr2port PRIVATE /DEBUG:SYMTAB)
+        endif()
     endif()
 
     # Change base image address

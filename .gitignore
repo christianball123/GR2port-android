@@ -409,6 +409,7 @@ FodyWeavers.xsd
 /shadPS4/shadps4.ini
 /emulator/eboot.bin
 /out/*
+/Saves/
 /third-party/out/*
 /src/common/scm_rev.cpp
 

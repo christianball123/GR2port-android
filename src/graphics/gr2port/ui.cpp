@@ -8,6 +8,8 @@
 #include <cstring>
 #include <span>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "common/logging/log.h"
 #include "core/game_check/game_patches.h"
@@ -79,8 +81,11 @@ std::array<Pipeline, VertexPrograms * PixelPrograms> g_pairs;
 Pipeline g_present;
 // With an HDR window, its paper white in units of 10000 nits, else 0.
 float g_hdr_white = 0.0f;
-// The push descriptor set of the gain image the HDR present reads.
+// The descriptor set of the gain image the HDR present reads.
 vk::DescriptorSetLayout g_gain_layout;
+vk::DescriptorPool g_gain_pool;
+std::vector<vk::DescriptorSet> g_gain_sets;
+std::array<bool, 2 * Scene::MaxUiTargets> g_gain_written{};
 // The gain images of the targets the world went into as the back buffer.
 std::array<Image, Scene::MaxUiTargets> g_gains;
 // The copy of the picture the photo filter's view reads, the size of the picture.
@@ -540,13 +545,33 @@ bool Start(const Device& device, Memory& memory) {
                                                       vk::ShaderStageFlagBits::eFragment};
     g_gain_layout = device.device
                         .createDescriptorSetLayout(
-                            {.flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
+                            {.flags = device.push_descriptors
+                                          ? vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR
+                                          : vk::DescriptorSetLayoutCreateFlags{},
                              .bindingCount = 1,
                              .pBindings = &gain_binding},
                             nullptr, dl)
                         .value;
     if (!g_gain_layout) {
         return false;
+    }
+    if (!device.push_descriptors) {
+        constexpr u32 count = 2 * Scene::MaxUiTargets;
+        const vk::DescriptorPoolSize size{vk::DescriptorType::eSampledImage, count};
+        const auto [pool_result, pool] = device.device.createDescriptorPool(
+            {.maxSets = count, .poolSizeCount = 1, .pPoolSizes = &size}, nullptr, dl);
+        if (pool_result != vk::Result::eSuccess) {
+            return false;
+        }
+        const std::vector<vk::DescriptorSetLayout> layouts(count, g_gain_layout);
+        auto [set_result, sets] = device.device.allocateDescriptorSets(
+            {.descriptorPool = pool, .descriptorSetCount = count, .pSetLayouts = layouts.data()}, dl);
+        if (set_result != vk::Result::eSuccess) {
+            device.device.destroyDescriptorPool(pool, nullptr, dl);
+            return false;
+        }
+        g_gain_pool = pool;
+        g_gain_sets = std::move(sets);
     }
     const float aspect = GamePatches::AspectRatio();
     if (std::abs(aspect - LayoutAspect) > 0.01f) {
@@ -870,13 +895,27 @@ void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Exten
                 g_world_gain ? g_gains[header.ui.picture].view : g_images[header.ui.picture].view,
             .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
         };
+        const u32 gain_index = header.ui.picture + (g_world_gain ? Scene::MaxUiTargets : 0);
+        const vk::DescriptorSet gain_set =
+            g_device->push_descriptors ? vk::DescriptorSet{} : g_gain_sets[gain_index];
         const vk::WriteDescriptorSet write{
+            .dstSet = gain_set,
             .dstBinding = 0,
             .descriptorCount = 1,
             .descriptorType = vk::DescriptorType::eSampledImage,
             .pImageInfo = &world,
         };
-        cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, g_present.layout, 2, write, dl);
+        if (g_device->push_descriptors) {
+            cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, g_present.layout, 2, write, dl);
+        } else {
+            // Target views are kept for the renderer's lifetime; each set is written once.
+            if (!g_gain_written[gain_index]) {
+                g_device->device.updateDescriptorSets(write, {}, dl);
+                g_gain_written[gain_index] = true;
+            }
+            cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_present.layout, 2, gain_set,
+                                   {}, dl);
+        }
         const HdrPresentPush push{
             .picture = picture,
             .has_world = g_world_gain ? 1u : 0u,

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "common/arch.h"
 #include "common/types.h"
 #include "exception_codes.h"
 
@@ -135,7 +136,9 @@ struct Ucontext {
 
     Ucontext() = default;
 #ifndef _WIN32
+#ifdef ARCH_X86_64
     explicit Ucontext(siginfo_t const* inf, ucontext_t* raw_context);
+#endif
 #else
     explicit Ucontext(PCONTEXT context);
 #endif

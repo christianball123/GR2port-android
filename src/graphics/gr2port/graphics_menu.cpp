@@ -332,14 +332,16 @@ struct UpscalerChoice {
 
 // The upscalers the row lists: DLSS on NVIDIA GPUs, XeSS on Windows.
 std::vector<UpscalerChoice> UpscalerChoices() {
-    std::vector<UpscalerChoice> choices{{Settings::Upscaler::Off, "Off"},
-                                        {Settings::Upscaler::Fsr3, "FSR 3.1"},
-                                        {Settings::Upscaler::Fsr4, "FSR 4"}};
+    std::vector<UpscalerChoice> choices{{Settings::Upscaler::Off, "Off"}};
+#ifndef __ANDROID__
+    choices.push_back({Settings::Upscaler::Fsr3, "FSR 3.1"});
+    choices.push_back({Settings::Upscaler::Fsr4, "FSR 4"});
     if (g_vendor.load(std::memory_order_relaxed) == NvidiaVendor) {
         choices.push_back({Settings::Upscaler::Dlss, "DLSS"});
     }
 #ifdef _WIN32
     choices.push_back({Settings::Upscaler::Xess, "XeSS"});
+#endif
 #endif
     return choices;
 }
@@ -1473,7 +1475,7 @@ template <typename Function>
 bool Replace(VAddr module_base, const Hooks::Entry& entry, Xbyak::CodeGenerator& c, size_t capacity,
              Function target, Function& original) {
     const void* trampoline = nullptr;
-    if (Hooks::Replace(module_base, entry, c, capacity, reinterpret_cast<const void*>(target),
+    if (Hooks::Replace(module_base, entry, c, capacity, Hooks::HostTarget(target),
                        &trampoline) != Hooks::Result::Hooked) {
         return false;
     }

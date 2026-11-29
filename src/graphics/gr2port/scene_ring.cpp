@@ -127,8 +127,11 @@ bool Take(u64 seen, Packet& packet) {
             continue;
         }
         u32 expected = Ready;
-        g_slots[i].state.compare_exchange_strong(expected, i == newest ? InUse : Free,
-                                                 std::memory_order_acq_rel);
+        if (g_slots[i].state.compare_exchange_strong(expected, i == newest ? InUse : Free,
+                                                     std::memory_order_acq_rel) &&
+            i != newest) {
+            g_skipped.fetch_add(1, std::memory_order_relaxed);
+        }
     }
     packet = {
         .slot = newest,

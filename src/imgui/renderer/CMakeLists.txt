@@ -3,7 +3,9 @@
 
 project(ImGui_Resources)
 
-add_executable(Dear_ImGui_FontEmbed ${CMAKE_SOURCE_DIR}/externals/imgui/misc/fonts/binary_to_compressed_c.cpp)
+if (NOT TARGET Dear_ImGui_FontEmbed)
+    add_executable(Dear_ImGui_FontEmbed ${CMAKE_SOURCE_DIR}/externals/imgui/misc/fonts/binary_to_compressed_c.cpp)
+endif()
 
 set(FONT_LIST
     NotoSansArabic-Regular.ttf

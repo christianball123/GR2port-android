@@ -17,6 +17,7 @@
 #include "core/libraries/np/np_error.h"
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_manager.h"
+#include "core/recompiled/recompiled.h"
 #include "core/tls.h"
 #include "core/user_manager.h"
 #include "core/user_settings.h"
@@ -935,9 +936,9 @@ static void DispatchPendingNpStateCallbacks() {
 
     for (auto& event : pending_events) {
         if (legacy_callback.func != nullptr) {
-            legacy_callback.func(event.user_id, event.state,
-                                 event.has_np_id ? &event.np_id : nullptr,
-                                 legacy_callback.userdata);
+            Core::Recompiled::Call(legacy_callback.func, event.user_id, event.state,
+                                   event.has_np_id ? &event.np_id : nullptr,
+                                   legacy_callback.userdata);
         }
 
         for (const auto& entry : callbacks) {
@@ -946,18 +947,20 @@ static void DispatchPendingNpStateCallbacks() {
             }
 
             if (entry.func != nullptr) {
-                entry.func(event.user_id, event.state, entry.userdata);
+                Core::Recompiled::Call(entry.func, event.user_id, event.state, entry.userdata);
             }
         }
 
         if (toolkit_callback.func != nullptr) {
-            toolkit_callback.func(event.user_id, event.state, toolkit_callback.userdata);
+            Core::Recompiled::Call(toolkit_callback.func, event.user_id, event.state,
+                                   toolkit_callback.userdata);
         }
     }
 
     // Reachability callback fires only on a change, after the state callbacks.
     for (const auto& [user_id, reach] : reachability_changes) {
-        reachability_callback.func(user_id, reach, reachability_callback.userdata);
+        Core::Recompiled::Call(reachability_callback.func, user_id, reach,
+                               reachability_callback.userdata);
     }
 }
 

@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 GR2port Android contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+.gradle/
+.cxx/
+local.properties
+keystore.properties
+*.apk
+*.aab
+*.jks
+*.keystore

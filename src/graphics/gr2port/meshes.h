@@ -89,6 +89,11 @@ struct alignas(64) Mesh {
     u64 constraints = 0;
     u64 particle_map = 0;
     u32 particle_count = 0;
+#ifdef __ANDROID__
+    /// Tightly packed positions for opaque, undeformed shadow casters.
+    u64 shadow_vertices = 0;
+    u32 shadow_stride = 0;
+#endif
 };
 
 /// Installs the hooks on the builder and on the model unload.

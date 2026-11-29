@@ -47,7 +47,7 @@ if (WIN32)
             "language='*'")
         target_link_options(gr2port PRIVATE /ENTRY:mainCRTStartup "${GR2PORT_COMMON_CONTROLS}")
     endif()
-elseif (UNIX AND NOT APPLE)
+elseif (UNIX AND NOT APPLE AND NOT ANDROID)
     # The same launcher with Qt's widgets. Its classes need no moc.
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
     target_sources(gr2port PRIVATE

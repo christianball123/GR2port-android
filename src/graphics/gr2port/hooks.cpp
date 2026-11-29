@@ -5,6 +5,7 @@
 
 #include <xbyak/xbyak.h>
 
+#include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "core/recompiled/recompiled.h"
 #include "graphics/gr2port/hooks.h"
@@ -75,6 +76,9 @@ void Patch(const Site& site, const Entry& entry, const u8* stub) {
     if (!site.chained) {
         std::memset(site.entry + JmpSize, 0xcc, entry.size - JmpSize);
     }
+#ifdef GR2_ANDROID_FEX
+    Core::Recompiled::Invalidate(reinterpret_cast<VAddr>(site.entry), entry.size);
+#endif
 }
 
 // Recompiled mode: hooks of a recompiled function's entry that observe or replace its calls
@@ -175,7 +179,7 @@ Result ObserveEntry(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator&
     c.mov(edi, id);
     c.lea(rsi, ptr[rbp + 8]);
     c.mov(rdx, ptr[rbp]);
-    c.mov(rax, reinterpret_cast<u64>(observer));
+    c.mov(rax, reinterpret_cast<u64>(HostTarget(observer)));
     c.call(rax);
     c.mov(rsp, rbp);
     c.pop(rbp);
@@ -232,7 +236,7 @@ Result ObserveReturn(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator
     c.mov(edi, id);
     c.lea(rsi, ptr[rbp - ArgumentBytes]);
     c.mov(rdx, rax);
-    c.mov(r11, reinterpret_cast<u64>(observer));
+    c.mov(r11, reinterpret_cast<u64>(HostTarget(observer)));
     c.call(r11);
     c.mov(rax, ptr[rsp]);
     c.mov(rdx, ptr[rsp + 8]);
@@ -245,6 +249,12 @@ Result ObserveReturn(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator
 
 Result Replace(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator& c, size_t capacity,
                const void* target, const void** original) {
+#ifdef GR2_ANDROID_FEX
+    if (!Core::Recompiled::IsGuestCode(reinterpret_cast<VAddr>(target))) {
+        LOG_ERROR(Render_Vulkan, "Guest hook at {:#x} needs a FEX host target", entry.address);
+        return Result::Mismatch;
+    }
+#endif
     u8* const site = Expected(module_base, entry);
     if (site == nullptr || entry.size < JmpSize) {
         return Result::Mismatch;
@@ -285,6 +295,9 @@ Result Return(VAddr module_base, const Entry& entry) {
     }
     Core::Recompiled::CheckWrite(reinterpret_cast<VAddr>(site), entry.size);
     site[0] = ReturnOpcode;
+#ifdef GR2_ANDROID_FEX
+    Core::Recompiled::Invalidate(reinterpret_cast<VAddr>(site), 1);
+#endif
     return Result::Hooked;
 }
 

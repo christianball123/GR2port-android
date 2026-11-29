@@ -3,15 +3,70 @@
 
 #include <algorithm>
 
+#ifdef __ANDROID__
+#include <SDL3/SDL_system.h>
+#include <android/native_window_jni.h>
+#endif
+
 #include "common/logging/log.h"
 #include "graphics/gr2port/device_lost.h"
 #include "graphics/gr2port/settings.h"
 #include "graphics/gr2port/swapchain.h"
 #include "graphics/gr2port/vblank.h"
 
+#ifdef __ANDROID__
+#include <vulkan/vulkan_android.h>
+#endif
+
 namespace Gr2Port {
 
 namespace {
+
+#ifdef __ANDROID__
+bool RecreateAndroidSurface(Device& d) {
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    if (!env || env->PushLocalFrame(8) != JNI_OK) {
+        return false;
+    }
+    const auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    const auto activity_class = activity ? env->GetObjectClass(activity) : nullptr;
+    const auto get_surface = activity_class
+                                 ? env->GetStaticMethodID(activity_class, "getNativeSurface",
+                                                          "()Landroid/view/Surface;")
+                                 : nullptr;
+    const auto surface = get_surface ? env->CallStaticObjectMethod(activity_class, get_surface)
+                                     : nullptr;
+    const auto surface_class = surface ? env->GetObjectClass(surface) : nullptr;
+    const auto is_valid = surface_class ? env->GetMethodID(surface_class, "isValid", "()Z")
+                                        : nullptr;
+    ANativeWindow* native_window = nullptr;
+    if (is_valid && env->CallBooleanMethod(surface, is_valid) && !env->ExceptionCheck()) {
+        native_window = ANativeWindow_fromSurface(env, surface);
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
+    env->PopLocalFrame(nullptr);
+    if (!native_window) {
+        return false;
+    }
+    const auto create = reinterpret_cast<PFN_vkCreateAndroidSurfaceKHR>(
+        d.dispatch.vkGetInstanceProcAddr(d.instance, "vkCreateAndroidSurfaceKHR"));
+    const VkAndroidSurfaceCreateInfoKHR info{
+        .sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR,
+        .window = native_window,
+    };
+    VkSurfaceKHR created = VK_NULL_HANDLE;
+    const VkResult result = create ? create(d.instance, &info, nullptr, &created)
+                                   : VK_ERROR_EXTENSION_NOT_PRESENT;
+    ANativeWindow_release(native_window);
+    if (result != VK_SUCCESS) {
+        return false;
+    }
+    d.surface = created;
+    return true;
+}
+#endif
 
 vk::SurfaceFormatKHR PickFormat(const std::vector<vk::SurfaceFormatKHR>& formats, bool hdr) {
     if (hdr) {
@@ -47,12 +102,38 @@ vk::PresentModeKHR PickMode(const std::vector<vk::PresentModeKHR>& modes, Settin
 
 bool Swapchain::Create(u32 width, u32 height) {
     const auto& dl = d.dispatch;
+#ifdef __ANDROID__
+    if (surface_lost) {
+        if (d.surface) {
+            if (d.device.waitIdle(dl) != vk::Result::eSuccess) {
+                return false;
+            }
+            Destroy();
+            if (swapchain) {
+                d.device.destroySwapchainKHR(swapchain, nullptr, dl);
+                swapchain = nullptr;
+            }
+            d.instance.destroySurfaceKHR(d.surface, nullptr, dl);
+            d.surface = nullptr;
+            LOG_INFO(Render_Vulkan, "GR2port: Android surface lost; waiting for a new window");
+        }
+        if (!RecreateAndroidSurface(d)) {
+            return false;
+        }
+        surface_lost = false;
+    }
+#endif
     const auto [caps_result, caps] = d.gpu.getSurfaceCapabilitiesKHR(d.surface, dl);
     const auto [formats_result, formats] = d.gpu.getSurfaceFormatsKHR(d.surface, dl);
     const auto [modes_result, modes] = d.gpu.getSurfacePresentModesKHR(d.surface, dl);
     if (caps_result != vk::Result::eSuccess || formats_result != vk::Result::eSuccess ||
         modes_result != vk::Result::eSuccess || formats.empty()) {
-        LOG_ERROR(Render_Vulkan, "GR2port: no surface properties");
+#ifdef __ANDROID__
+        surface_lost = true;
+#endif
+        LOG_ERROR(Render_Vulkan, "GR2port: no surface properties: {}, {}, {}",
+                  vk::to_string(caps_result), vk::to_string(formats_result),
+                  vk::to_string(modes_result));
         return false;
     }
     extent = caps.currentExtent;
@@ -76,6 +157,13 @@ bool Swapchain::Create(u32 width, u32 height) {
     if (caps.maxImageCount != 0) {
         image_count = std::min(image_count, caps.maxImageCount);
     }
+    auto transform = caps.currentTransform;
+#ifdef __ANDROID__
+    // The renderer draws in the SDL window's orientation. Let Android rotate the surface.
+    if (caps.supportedTransforms & vk::SurfaceTransformFlagBitsKHR::eIdentity) {
+        transform = vk::SurfaceTransformFlagBitsKHR::eIdentity;
+    }
+#endif
     const vk::SwapchainKHR old = swapchain;
     const vk::SwapchainCreateInfoKHR info{
         .surface = d.surface,
@@ -86,7 +174,7 @@ bool Swapchain::Create(u32 width, u32 height) {
         .imageArrayLayers = 1,
         .imageUsage = vk::ImageUsageFlagBits::eColorAttachment |
                       vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eTransferSrc,
-        .preTransform = caps.currentTransform,
+        .preTransform = transform,
         .compositeAlpha = vk::CompositeAlphaFlagBitsKHR::eOpaque,
         .presentMode = PickMode(modes, vsync),
         .clipped = true,
@@ -99,6 +187,10 @@ bool Swapchain::Create(u32 width, u32 height) {
     }
     swapchain = nullptr;
     if (result != vk::Result::eSuccess) {
+#ifdef __ANDROID__
+        surface_lost = result == vk::Result::eErrorSurfaceLostKHR ||
+                       result == vk::Result::eErrorNativeWindowInUseKHR;
+#endif
         LOG_ERROR(Render_Vulkan, "GR2port: no swapchain: {}", vk::to_string(result));
         return false;
     }
@@ -155,6 +247,11 @@ bool Swapchain::Acquire(vk::Semaphore acquired, u32& index) {
     const auto [result, image] =
         d.device.acquireNextImageKHR(swapchain, UINT64_MAX, acquired, nullptr, d.dispatch);
     DeviceLost::Check(d, result, "the swapchain's next image");
+#ifdef __ANDROID__
+    if (result == vk::Result::eErrorSurfaceLostKHR) {
+        surface_lost = true;
+    }
+#endif
     if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) {
         return false;
     }
@@ -172,6 +269,15 @@ bool Swapchain::Present(u32 index) {
     };
     const vk::Result result = d.queue.presentKHR(info, d.dispatch);
     DeviceLost::Check(d, result, "the present");
+#ifdef __ANDROID__
+    if (result == vk::Result::eErrorSurfaceLostKHR) {
+        surface_lost = true;
+    }
+    // The compositor can report a suboptimal presentation while handling rotation.
+    if (result == vk::Result::eSuboptimalKHR) {
+        return true;
+    }
+#endif
     return result == vk::Result::eSuccess;
 }
 

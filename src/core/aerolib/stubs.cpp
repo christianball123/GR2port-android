@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <memory>
@@ -8,12 +9,20 @@
 #include <string>
 #include <vector>
 
-#include <xbyak/xbyak.h>
-
+#include "common/arch.h"
+#include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/aerolib/aerolib.h"
 #include "core/aerolib/stubs.h"
 #include "core/recompiled/recompiled.h"
+
+#ifdef GR2_ANDROID_FEX
+#include "guest/host_import.h"
+#endif
+
+#ifdef ARCH_X86_64
+#include <xbyak/xbyak.h>
+#endif
 
 namespace Core::AeroLib {
 
@@ -25,14 +34,20 @@ namespace Core::AeroLib {
 struct StubEntry {
     const NidEntry* nid = nullptr;
     std::string nid_unknown;
+#ifdef ARCH_X86_64
     std::unique_ptr<Xbyak::CodeGenerator> code;
+#endif
     // Recompiled mode: the stub, in guest code.
     const u8* guest_code = nullptr;
 };
 
 // The stub's address: guest code in recompiled mode, host code otherwise.
 static u64 StubAddress(const StubEntry& e) {
+#ifdef ARCH_X86_64
     return reinterpret_cast<u64>(e.guest_code != nullptr ? e.guest_code : e.code->getCode());
+#else
+    return reinterpret_cast<u64>(e.guest_code);
+#endif
 }
 
 static std::vector<StubEntry> g_stub_entries;
@@ -74,7 +89,11 @@ u64 GetStub(const char* nid) {
     if (Core::Recompiled::Enabled()) {
         // mov rdi, index; mov rax, CommonStub; jmp rax.
         std::array<u8, 22> stub{0x48, 0xbf};
+#ifdef GR2_ANDROID_FEX
+        static const u64 handler = AndroidGuest::ImportAddress<&CommonStub>("AeroLib stub");
+#else
         const u64 handler = reinterpret_cast<u64>(&CommonStub);
+#endif
         std::memcpy(stub.data() + 2, &index, sizeof(index));
         stub[10] = 0x48;
         stub[11] = 0xb8;
@@ -85,11 +104,15 @@ u64 GetStub(const char* nid) {
         std::memcpy(code, stub.data(), stub.size());
         e.guest_code = code;
     } else {
+#ifdef ARCH_X86_64
         e.code = std::make_unique<Xbyak::CodeGenerator>(32, Xbyak::AutoGrow);
         e.code->mov(e.code->rdi, index);
         e.code->mov(e.code->rax, reinterpret_cast<u64>(&CommonStub));
         e.code->jmp(e.code->rax);
         e.code->ready();
+#else
+        UNREACHABLE_MSG("Resolving guest import {} requires an x86-64 guest runtime", nid);
+#endif
     }
 
     g_stub_entries.push_back(std::move(e));

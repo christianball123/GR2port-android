@@ -209,6 +209,7 @@ void FreeIndices(u32 first, u32 count) {
     }
 }
 
+
 template <typename F>
 void ForEachShape(VAddr model, F&& f) {
     const VAddr block = Load<VAddr>(model + ModelBlock);
@@ -650,6 +651,7 @@ bool ReadShape(VAddr shape, Source& source) {
            source.stride % 4 == 0 && offset % 4 == 0;
 }
 
+
 void Retire(u64 frame, u64 completed) {
     std::vector<u32> unloaded;
     {
@@ -857,7 +859,20 @@ void Update(vk::CommandBuffer cmd, u64 frame, u64 completed) {
             // An element's read at the last vertex reaches up to its offset (at most 255 bytes)
             // plus 16 bytes past it; the zeroed tail keeps such reads inside the buffer.
             constexpr u32 ElementTail = 272;
-            const u32 vertex_region = data_end + ElementTail;
+            u32 vertex_region = data_end + ElementTail;
+#ifdef __ANDROID__
+            const u32 position_offset = source.position & 0xff;
+            const u32 shadow_stride = (source.position >> 8) == FormatRgba16Float ? 8 : 12;
+            const u64 shadow_offset = (u64{vertex_region} + 15) & ~15ull;
+            const u64 shadow_end = shadow_offset + u64{vertex_count} * shadow_stride;
+            const bool pack_shadow = source.skin == 0 && !cloth && source.index_bytes != 0 &&
+                                     vertex_count != 0 && source.stride > shadow_stride &&
+                                     position_offset + shadow_stride <= source.stride &&
+                                     shadow_end <= std::numeric_limits<u32>::max();
+            if (pack_shadow) {
+                vertex_region = static_cast<u32>(shadow_end);
+            }
+#endif
             const u64 bytes = u64{vertex_region} + source.index_bytes;
             if (!g_memory->Reserve(vertex_region)) {
                 FreeIndices(first_index, source.index_bytes / 2);
@@ -897,6 +912,16 @@ void Update(vk::CommandBuffer cmd, u64 frame, u64 completed) {
                 std::memcpy(staging.buffer.mapped + map_offset,
                             reinterpret_cast<const void*>(source.particle_map), source.map_bytes);
             }
+#ifdef __ANDROID__
+            if (pack_shadow) {
+                const auto* position = reinterpret_cast<const u8*>(source.vertices) + position_offset;
+                auto* packed = staging.buffer.mapped + shadow_offset;
+                for (u32 i = 0; i < vertex_count; i++) {
+                    std::memcpy(packed + u64{i} * shadow_stride,
+                                position + u64{i} * source.stride, shadow_stride);
+                }
+            }
+#endif
             // Every index must name a vertex inside the copied vertex data. The game's copy is
             // read, as the staging memory is write-combined.
             u32 max_index = 0;
@@ -935,6 +960,10 @@ void Update(vk::CommandBuffer cmd, u64 frame, u64 completed) {
                                g_device->dispatch);
             }
             mesh.vertices = vertices.address;
+#ifdef __ANDROID__
+            mesh.shadow_vertices = pack_shadow ? vertices.address + shadow_offset : 0;
+            mesh.shadow_stride = pack_shadow ? shadow_stride : 0;
+#endif
             mesh.first_index = first_index;
             mesh.indices = source.index_bytes / 2;
             mesh.stride = source.stride;
@@ -977,7 +1006,7 @@ void Update(vk::CommandBuffer cmd, u64 frame, u64 completed) {
             g_staging.push_back(staging);
             g_stats.meshes++;
             g_stats.uploaded_bytes += bytes;
-            g_stats.resident_bytes += bytes;
+            g_stats.resident_bytes += u64{vertex_region} + source.index_bytes;
             uploaded.push_back(handle);
             budget = bytes >= budget ? 0 : budget - bytes;
         }

@@ -44,6 +44,10 @@
 #include "graphics/renderer_vulkan/liverpool_to_vk.h"
 #include "graphics/texture_cache/tile.h"
 
+#define BCDEC_BC4BC5_PRECISE
+#define BCDEC_IMPLEMENTATION
+#include "graphics/gr2port/bc_texture.h"
+
 namespace Gr2Port::Textures {
 
 namespace {
@@ -221,23 +225,6 @@ enum JobState : u32 {
     Copied,
     Abandoned,
 };
-struct Job {
-    u32 handle;
-    u32 generation;
-    VAddr data;
-    u64 bytes;
-    u8* destination;
-    std::atomic<u32> state{Queued};
-};
-struct Worker {
-    std::mutex mutex;
-    std::condition_variable wake;
-    std::deque<Job*> jobs;
-};
-// Never destroyed: the worker waits on it until the process ends.
-Worker* g_worker = nullptr;
-
-// Render thread only.
 struct Layout {
     vk::Format format;
     vk::ComponentMapping mapping;
@@ -252,13 +239,42 @@ struct Layout {
     u32 bytes;
     u32 levels;
     u32 layers;
+    u32 source_layers;
     u32 bits;
     bool block;
     AmdGpu::TileMode tile_mode;
     u32 size;
     u32 micro_tiled_mips;
     std::array<VideoCore::MipInfo, VideoCore::MAX_MIPS> mips;
+    BcTexture::Format decoded{};
+    std::array<u64, VideoCore::MAX_MIPS> decoded_offsets{};
+    u64 decoded_bytes = 0;
+
+    vk::Format ImageFormat() const {
+        return decoded_bytes ? decoded.image : format;
+    }
+
+    u64 UploadBytes() const {
+        return bytes + decoded_bytes;
+    }
 };
+struct Job {
+    u32 handle;
+    u32 generation;
+    VAddr data;
+    u64 bytes;
+    u8* destination;
+    std::unique_ptr<Layout> decode;
+    u32 bank_swizzle;
+    std::atomic<u32> state{Queued};
+};
+struct Worker {
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::deque<Job*> jobs;
+};
+// Never destroyed: the worker waits on it until the process ends.
+Worker* g_worker = nullptr;
 struct Retiring {
     u32 handle;
     // The last frame that can sample the texture.
@@ -266,6 +282,10 @@ struct Retiring {
 };
 struct Staging {
     Buffer buffer;
+    u64 frame;
+};
+struct DetilePool {
+    vk::DescriptorPool pool;
     u64 frame;
 };
 // An upload into a new image, from the worker's copy to the recorded commands.
@@ -347,6 +367,7 @@ constexpr u32 RewritesPerRefresh = 64;
 constexpr u32 RewriteWaits = 600;
 std::vector<Retiring> g_retiring;
 std::vector<Staging> g_staging;
+std::vector<DetilePool> g_detile_pools;
 std::deque<Upload> g_uploads;
 std::vector<u32> g_replaced;
 std::unordered_map<VkFormat, bool> g_format_support;
@@ -443,22 +464,53 @@ Layout ReadLayout(const AmdGpu::Image& sharp, u32 first) {
     layout.image_extent = ExtentFrom(layout.extent, layout.first);
     layout.levels = LevelsFrom(layout.extent, layout.data_levels, layout.first);
     layout.layers = IsCube(sharp) ? 6 : 1;
+    layout.source_layers = sharp.NumLayers();
     layout.bits = AmdGpu::NumBitsPerBlock(sharp.GetDataFmt());
     layout.block = AmdGpu::IsBlockCoded(sharp.GetDataFmt());
     layout.tile_mode = sharp.GetTileMode();
     // The data can hold more layers than the image: padding rounds their count to a power of 2.
     VideoCore::ComputeImageSize(sharp.Pitch(), layout.extent.height, 1, layout.data_levels,
-                                sharp.NumLayers(), layout.bits, 1, layout.block, sharp.pow2pad != 0,
+                                layout.source_layers, layout.bits, 1, layout.block, sharp.pow2pad != 0,
                                 false, layout.tile_mode, AmdGpu::GetArrayMode(layout.tile_mode),
                                 &layout.size, &layout.micro_tiled_mips, layout.mips.data());
     layout.base = layout.mips[layout.first].offset;
     layout.bytes = layout.size - layout.base;
+    if (layout.block && !g_device->texture_compression_bc) {
+        layout.decoded = BcTexture::DecodeFormat(layout.format);
+        for (u32 mip = 0; mip < layout.levels; mip++) {
+            const vk::Extent2D extent = ExtentFrom(layout.extent, layout.first + mip);
+            layout.decoded_bytes = (layout.decoded_bytes + 7) & ~u64{7};
+            layout.decoded_offsets[mip] = layout.decoded_bytes;
+            layout.decoded_bytes += u64{extent.width} * extent.height * layout.layers *
+                                    layout.decoded.bytes;
+        }
+    }
     return layout;
+}
+
+bool DecodeTexture(const Layout& layout, u32 bank_swizzle, std::span<const u8> source,
+                   std::span<u8> destination) {
+    for (u32 mip = 0; mip < layout.levels; mip++) {
+        const u32 level = layout.first + mip;
+        const VideoCore::MipInfo& info = layout.mips[level];
+        const u32 offset = info.offset - layout.base;
+        if (u64{offset} + info.size > source.size()) {
+            return false;
+        }
+        const BcTexture::BlockAddress address(layout.tile_mode, layout.bits, bank_swizzle,
+                                              (layout.micro_tiled_mips & (1u << level)) != 0);
+        if (!BcTexture::DecodeMip(layout.format, address, info, ExtentFrom(layout.extent, level),
+                                  layout.layers, layout.source_layers, source.subspan(offset, info.size),
+                                  destination.subspan(layout.decoded_offsets[mip]))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // Fills what streaming needs of a texture from its layout.
 void Describe(Residency& r, const Layout& layout, bool streams) {
-    r.format = layout.format;
+    r.format = layout.ImageFormat();
     r.mapping = layout.mapping;
     r.extent = layout.extent;
     r.data_levels = layout.data_levels;
@@ -474,11 +526,12 @@ void Describe(Residency& r, const Layout& layout, bool streams) {
         for (u32 level = 0; level < LevelsFrom(layout.extent, layout.data_levels, first); level++) {
             u32 width = std::max(extent.width >> level, 1u);
             u32 height = std::max(extent.height >> level, 1u);
-            if (layout.block) {
+            if (layout.block && !layout.decoded_bytes) {
                 width = (width + 3) / 4;
                 height = (height + 3) / 4;
             }
-            bytes += u64{width} * height * (layout.bits / 8);
+            bytes += u64{width} * height *
+                     (layout.decoded_bytes ? layout.decoded.bytes : layout.bits / 8);
         }
         r.bytes_from[first] = static_cast<u32>(std::min<u64>(bytes * layout.layers, ~u32{0}));
     }
@@ -658,15 +711,26 @@ void Work() {
             g_worker->jobs.pop_front();
         }
         JobState state = Copied;
+        std::vector<u8> compressed;
+        if (job->decode) {
+            compressed.resize(job->bytes);
+        }
+        u8* destination = job->decode ? compressed.data() : job->destination;
         for (u64 offset = 0; offset < job->bytes; offset += ChunkBytes) {
             std::scoped_lock lock{g_mutex};
             if (g_generations[job->handle] != job->generation) {
                 state = Abandoned;
                 break;
             }
-            std::memcpy(job->destination + offset,
+            std::memcpy(destination + offset,
                         reinterpret_cast<const void*>(job->data + offset),
                         std::min(ChunkBytes, job->bytes - offset));
+        }
+        if (state == Copied && job->decode &&
+            !DecodeTexture(*job->decode, job->bank_swizzle, compressed,
+                           {job->destination, job->decode->decoded_bytes})) {
+            LOG_WARNING(Render_Vulkan, "GR2port: invalid BC texture layout for handle {}", job->handle);
+            state = Abandoned;
         }
         job->state.store(state, std::memory_order_release);
     }
@@ -727,6 +791,13 @@ void Retire(u64 frame, u64 completed) {
         g_free.push_back(r.handle);
         return true;
     });
+    std::erase_if(g_detile_pools, [completed](const DetilePool& entry) {
+        if (entry.frame > completed) {
+            return false;
+        }
+        g_device->device.destroyDescriptorPool(entry.pool, nullptr, g_device->dispatch);
+        return true;
+    });
     std::erase_if(g_staging, [completed](Staging& s) {
         if (s.frame > completed) {
             return false;
@@ -755,7 +826,7 @@ vk::Pipeline DetilePipeline(const Layout& layout) {
 
 // Records the detile of the staging buffer's texture data into scratch.
 void RecordDetile(vk::CommandBuffer cmd, const Layout& layout, Buffer& staging, Buffer& scratch,
-                  u32 bank_swizzle) {
+                  u32 bank_swizzle, vk::DescriptorSet set) {
     TilingParams params{
         .bank_swizzle = bank_swizzle,
         .micro_tiled_mips = layout.micro_tiled_mips >> layout.first,
@@ -775,22 +846,30 @@ void RecordDetile(vk::CommandBuffer cmd, const Layout& layout, Buffer& staging, 
     const vk::DescriptorBufferInfo linear{scratch.buffer, 0, layout.bytes};
     const vk::DescriptorBufferInfo uniform{staging.buffer, 0, sizeof(params)};
     const std::array<vk::WriteDescriptorSet, 3> writes{{
-        {.dstBinding = 0,
+        {.dstSet = set,
+         .dstBinding = 0,
          .descriptorCount = 1,
          .descriptorType = vk::DescriptorType::eStorageBuffer,
          .pBufferInfo = &tiled},
-        {.dstBinding = 1,
+        {.dstSet = set,
+         .dstBinding = 1,
          .descriptorCount = 1,
          .descriptorType = vk::DescriptorType::eStorageBuffer,
          .pBufferInfo = &linear},
-        {.dstBinding = 2,
+        {.dstSet = set,
+         .dstBinding = 2,
          .descriptorCount = 1,
          .descriptorType = vk::DescriptorType::eUniformBuffer,
          .pBufferInfo = &uniform},
     }};
     const auto& dl = g_device->dispatch;
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, DetilePipeline(layout), dl);
-    cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, g_detile_layout, 0, writes, dl);
+    if (g_device->push_descriptors) {
+        cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, g_detile_layout, 0, writes, dl);
+    } else {
+        g_device->device.updateDescriptorSets(writes, {}, dl);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, g_detile_layout, 0, set, {}, dl);
+    }
     // One invocation per pixel or block, 64 per group; tiled sizes are whole 8x8 tiles.
     cmd.dispatch(layout.bytes / (layout.bits / 8) / 64, 1, 1, dl);
 }
@@ -805,7 +884,8 @@ bool CreateDetile(const Device& d) {
     g_detile_set_layout =
         d.device
             .createDescriptorSetLayout(
-                {.flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
+                {.flags = d.push_descriptors ? vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR
+                                             : vk::DescriptorSetLayoutCreateFlags{},
                  .bindingCount = static_cast<u32>(bindings.size()),
                  .pBindings = bindings.data()},
                 nullptr, dl)
@@ -1164,22 +1244,24 @@ Begun StartUpload(u32 handle, const Source& source, u32 generation, u32 first, b
         }
         return Begun::Skip;
     }
-    if (!FormatSupported(layout.format)) {
+    if (!FormatSupported(layout.ImageFormat())) {
         g_stats.failed++;
         return Begun::Skip;
     }
-    if (g_in_flight != 0 && g_in_flight + layout.bytes > InFlightBytes) {
+    if (g_in_flight != 0 && g_in_flight + layout.UploadBytes() > InFlightBytes) {
         return Begun::Wait;
     }
-    const bool tiled = Tiled(layout.tile_mode);
+    const bool decoded = layout.decoded_bytes != 0;
+    const bool tiled = !decoded && Tiled(layout.tile_mode);
     Upload upload{
         .job = std::make_unique<Job>(),
         .layout = layout,
         .bank_swizzle = source.sharp.GetBankSwizzle(),
-        .staging = {g_memory->CreateBuffer(ParamsBytes + layout.bytes,
-                                           vk::BufferUsageFlagBits::eStorageBuffer |
-                                               vk::BufferUsageFlagBits::eUniformBuffer |
-                                               vk::BufferUsageFlagBits::eTransferSrc,
+        .staging = {g_memory->CreateBuffer(decoded ? layout.decoded_bytes : ParamsBytes + layout.bytes,
+                                           decoded ? vk::BufferUsageFlagBits::eTransferSrc
+                                                   : vk::BufferUsageFlagBits::eStorageBuffer |
+                                                         vk::BufferUsageFlagBits::eUniformBuffer |
+                                                         vk::BufferUsageFlagBits::eTransferSrc,
                                            Placement::Staging),
                     0},
     };
@@ -1190,8 +1272,9 @@ Begun StartUpload(u32 handle, const Source& source, u32 generation, u32 first, b
                                                        Placement::Device);
     }
     upload.image =
-        g_memory->CreateTexture(layout.format, layout.image_extent, layout.levels, layout.mapping,
-                                layout.layers != 1, layout.bytes >= DedicatedBytes);
+        g_memory->CreateTexture(layout.ImageFormat(), layout.image_extent, layout.levels,
+                                layout.mapping, layout.layers != 1,
+                                (decoded ? layout.decoded_bytes : layout.bytes) >= DedicatedBytes);
     if (upload.staging.buffer.mapped == nullptr || (tiled && !upload.scratch.buffer.buffer) ||
         !upload.image.image) {
         g_memory->Destroy(upload.staging.buffer);
@@ -1205,14 +1288,18 @@ Begun StartUpload(u32 handle, const Source& source, u32 generation, u32 first, b
         Describe(r, layout, streams);
     }
     r.uploading = true;
-    g_in_flight += layout.bytes;
+    g_in_flight += layout.UploadBytes();
     g_allocated += upload.image.size;
     Job& job = *upload.job;
     job.handle = handle;
     job.generation = generation;
     job.data = data + layout.base;
     job.bytes = layout.bytes;
-    job.destination = upload.staging.buffer.mapped + ParamsBytes;
+    job.destination = upload.staging.buffer.mapped + (decoded ? 0 : ParamsBytes);
+    if (decoded) {
+        job.decode = std::make_unique<Layout>(layout);
+        job.bank_swizzle = upload.bank_swizzle;
+    }
     g_uploads.push_back(std::move(upload));
     {
         std::scoped_lock lock{g_worker->mutex};
@@ -1242,10 +1329,10 @@ void FinishUploads(vk::CommandBuffer cmd, u64 frame) {
     while (count < g_uploads.size()) {
         const Upload& upload = g_uploads[count];
         if (upload.job->state.load(std::memory_order_acquire) == Queued ||
-            (count != 0 && bytes + upload.layout.bytes > FinishBytes)) {
+            (count != 0 && bytes + upload.layout.UploadBytes() > FinishBytes)) {
             break;
         }
-        bytes += upload.layout.bytes;
+        bytes += upload.layout.UploadBytes();
         count++;
     }
     if (count == 0) {
@@ -1263,9 +1350,50 @@ void FinishUploads(vk::CommandBuffer cmd, u64 frame) {
     }
     std::vector<vk::ImageMemoryBarrier2> barriers;
     barriers.reserve(count);
+    std::vector<vk::DescriptorSet> detile_sets;
+    if (!g_device->push_descriptors) {
+        u32 tiled_count = 0;
+        for (u32 i = 0; i < count; i++) {
+            if (kept[i] && !g_uploads[i].layout.decoded_bytes &&
+                Tiled(g_uploads[i].layout.tile_mode)) {
+                tiled_count++;
+            }
+        }
+        if (tiled_count != 0) {
+            const std::array<vk::DescriptorPoolSize, 2> sizes{{
+                {vk::DescriptorType::eStorageBuffer, 2 * tiled_count},
+                {vk::DescriptorType::eUniformBuffer, tiled_count},
+            }};
+            const auto [pool_result, pool] = g_device->device.createDescriptorPool(
+                {.maxSets = tiled_count,
+                 .poolSizeCount = static_cast<u32>(sizes.size()),
+                 .pPoolSizes = sizes.data()},
+                nullptr, dl);
+            if (pool_result != vk::Result::eSuccess) {
+                LOG_ERROR(Render_Vulkan, "GR2port: detile descriptor pool: {}",
+                          vk::to_string(pool_result));
+                return;
+            }
+            const std::vector<vk::DescriptorSetLayout> layouts(tiled_count, g_detile_set_layout);
+            auto [set_result, sets] = g_device->device.allocateDescriptorSets(
+                {.descriptorPool = pool,
+                 .descriptorSetCount = tiled_count,
+                 .pSetLayouts = layouts.data()},
+                dl);
+            if (set_result != vk::Result::eSuccess) {
+                g_device->device.destroyDescriptorPool(pool, nullptr, dl);
+                LOG_ERROR(Render_Vulkan, "GR2port: detile descriptor sets: {}",
+                          vk::to_string(set_result));
+                return;
+            }
+            detile_sets = std::move(sets);
+            g_detile_pools.push_back({pool, frame});
+        }
+    }
+    u32 detile_index = 0;
     for (u32 i = 0; i < count; i++) {
         Upload& upload = g_uploads[i];
-        g_in_flight -= upload.layout.bytes;
+        g_in_flight -= upload.layout.UploadBytes();
         g_residency[upload.job->handle].uploading = false;
         if (!kept[i]) {
             g_allocated -= upload.image.size;
@@ -1274,9 +1402,10 @@ void FinishUploads(vk::CommandBuffer cmd, u64 frame) {
             g_memory->Destroy(upload.scratch.buffer);
             continue;
         }
-        if (Tiled(upload.layout.tile_mode)) {
+        if (!upload.layout.decoded_bytes && Tiled(upload.layout.tile_mode)) {
             RecordDetile(cmd, upload.layout, upload.staging.buffer, upload.scratch.buffer,
-                         upload.bank_swizzle);
+                         upload.bank_swizzle,
+                         g_device->push_descriptors ? vk::DescriptorSet{} : detile_sets[detile_index++]);
         }
         barriers.push_back({
             .dstStageMask = vk::PipelineStageFlagBits2::eCopy,
@@ -1307,9 +1436,10 @@ void FinishUploads(vk::CommandBuffer cmd, u64 frame) {
             }
             const Upload& upload = g_uploads[i];
             const Layout& layout = upload.layout;
-            const bool tiled = Tiled(layout.tile_mode);
+            const bool decoded = layout.decoded_bytes != 0;
+            const bool tiled = !decoded && Tiled(layout.tile_mode);
             const Buffer& source = tiled ? upload.scratch.buffer : upload.staging.buffer;
-            const u64 source_offset = tiled ? 0 : ParamsBytes;
+            const u64 source_offset = tiled || decoded ? 0 : ParamsBytes;
             copies.clear();
             for (u32 mip = 0; mip < layout.levels; mip++) {
                 const u32 level = layout.first + mip;
@@ -1317,12 +1447,13 @@ void FinishUploads(vk::CommandBuffer cmd, u64 frame) {
                 const u32 width = std::max(layout.extent.width >> level, 1u);
                 const u32 height = std::max(layout.extent.height >> level, 1u);
                 copies.push_back({
-                    .bufferOffset = source_offset + info.offset - layout.base,
-                    .bufferRowLength = info.pitch,
-                    .bufferImageHeight = info.height,
+                    .bufferOffset = decoded ? layout.decoded_offsets[mip]
+                                            : source_offset + info.offset - layout.base,
+                    .bufferRowLength = decoded ? 0u : info.pitch,
+                    .bufferImageHeight = decoded ? 0u : info.height,
                     .imageSubresource = {vk::ImageAspectFlagBits::eColor, mip, 0, layout.layers},
-                    .imageExtent = {info.pitch != 0 ? std::min<u32>(info.pitch, width) : width,
-                                    info.height != 0 ? std::min<u32>(info.height, height) : height,
+                    .imageExtent = {!decoded && info.pitch != 0 ? std::min<u32>(info.pitch, width) : width,
+                                    !decoded && info.height != 0 ? std::min<u32>(info.height, height) : height,
                                     1},
                 });
             }
@@ -1869,9 +2000,11 @@ void Refresh(vk::CommandBuffer cmd, u64 frame, std::span<const u32> read) {
         }
         const Layout layout = ReadLayout(sharp, 0);
         const VideoCore::MipInfo& info = layout.mips[0];
+        const bool decoded = layout.decoded_bytes != 0;
         if (Tiled(layout.tile_mode) || layout.levels != 1 || layout.layers != 1 ||
             layout.image_extent != image.extent ||
-            u64{info.pitch} * image.extent.height > layout.bytes) {
+            layout.ImageFormat() != image.format ||
+            (!decoded && u64{info.pitch} * image.extent.height > layout.bytes)) {
             continue;
         }
         // A movie's surface holds a byte per texel. A texture of another kind at a surface's
@@ -1914,7 +2047,8 @@ void Refresh(vk::CommandBuffer cmd, u64 frame, std::span<const u32> read) {
             }
         }
         Staging staging{
-            .buffer = g_memory->CreateBuffer(layout.bytes, vk::BufferUsageFlagBits::eTransferSrc,
+            .buffer = g_memory->CreateBuffer(decoded ? layout.decoded_bytes : layout.bytes,
+                                             vk::BufferUsageFlagBits::eTransferSrc,
                                              Placement::Staging),
             .frame = frame,
         };
@@ -1933,6 +2067,15 @@ void Refresh(vk::CommandBuffer cmd, u64 frame, std::span<const u32> read) {
                 continue;
             }
             g_refreshed[handle] = movie.generation;
+        } else if (decoded) {
+            std::vector<u8> compressed(layout.bytes);
+            std::memcpy(compressed.data(), reinterpret_cast<const void*>(sharp.Address() + layout.base),
+                        layout.bytes);
+            if (!DecodeTexture(layout, sharp.GetBankSwizzle(), compressed,
+                               {staging.buffer.mapped, layout.decoded_bytes})) {
+                g_memory->Destroy(staging.buffer);
+                continue;
+            }
         } else {
             std::memcpy(staging.buffer.mapped,
                         reinterpret_cast<const void*>(sharp.Address() + layout.base), layout.bytes);
@@ -1952,9 +2095,9 @@ void Refresh(vk::CommandBuffer cmd, u64 frame, std::span<const u32> read) {
         };
         cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier}, dl);
         const vk::BufferImageCopy copy{
-            .bufferOffset = info.offset - layout.base,
-            .bufferRowLength = info.pitch,
-            .bufferImageHeight = info.height,
+            .bufferOffset = decoded ? layout.decoded_offsets[0] : info.offset - layout.base,
+            .bufferRowLength = decoded ? 0u : info.pitch,
+            .bufferImageHeight = decoded ? 0u : info.height,
             .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
             .imageExtent = {image.extent.width, image.extent.height, 1},
         };

@@ -15,6 +15,10 @@
 #include "common/types.h"
 #include "core/file_sys/ifile.h"
 
+#ifdef __ANDROID__
+#include <SDL3/SDL_system.h>
+#endif
+
 #ifdef __APPLE__
 #include <CoreFoundation/CFBundle.h>
 #include <dlfcn.h>
@@ -147,7 +151,12 @@ fs::path GetExecutableDirectory() {
 }
 
 fs::path GetGlobalUserFolder() {
-#ifdef _WIN32
+#ifdef __ANDROID__
+    if (const char* const storage = SDL_GetAndroidInternalStoragePath()) {
+        return fs::path{storage} / GLOBAL_DIR;
+    }
+    return {};
+#elif defined(_WIN32)
     wchar_t appdata[MAX_PATH]{};
     SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appdata);
     return appdata[0] != L'\0' ? fs::path{appdata} / GLOBAL_DIR : fs::path{};
@@ -267,7 +276,7 @@ static bool UseGlobalFolder(const fs::path& portable, const fs::path& global) {
     return now_global;
 }
 
-static auto UserPaths = [] {
+static auto MakeUserPaths() {
 #ifdef _WIN32
     // The run that restarted the executable holds the user folder until it ends.
     if (const char* const process = std::getenv(RESTART_PROCESS)) {
@@ -281,10 +290,16 @@ static auto UserPaths = [] {
 #endif
     // GR2port keeps every file of its own in one user folder, made if missing: userdata beside
     // the executable or, in the global mode, GR2port in the account's application data.
+#ifdef __ANDROID__
+    const fs::path global = GetGlobalUserFolder();
+    const auto user_dir = global.empty() ? fs::current_path() / PORTABLE_DIR : global;
+    g_global_user_folder = !global.empty();
+#else
     const fs::path portable = GetExecutableDirectory() / PORTABLE_DIR;
     const fs::path global = GetGlobalUserFolder();
     g_global_user_folder = UseGlobalFolder(portable, global);
     const auto user_dir = g_global_user_folder ? global : portable;
+#endif
 
     std::unordered_map<PathType, fs::path> paths;
 
@@ -302,9 +317,22 @@ static auto UserPaths = [] {
     create_path(PathType::SaveDataDir, user_dir / SAVEDATA_DIR);
 
     return paths;
-}();
+}
+
+#ifndef __ANDROID__
+static auto UserPaths = MakeUserPaths();
+#endif
+
+static auto& GetUserPaths() {
+#ifdef __ANDROID__
+    // Android's Activity context is available only after SDL's Java initialization.
+    static auto UserPaths = MakeUserPaths();
+#endif
+    return UserPaths;
+}
 
 UserFolderMode GetUserFolderMode() {
+    GetUserPaths();
     return g_global_user_folder ? UserFolderMode::Global : UserFolderMode::Portable;
 }
 
@@ -377,7 +405,7 @@ std::string PathToUTF8String(const std::filesystem::path& path) {
 }
 
 const fs::path& GetUserPath(PathType shad_path) {
-    return UserPaths.at(shad_path);
+    return GetUserPaths().at(shad_path);
 }
 
 std::string GetUserPathString(PathType shad_path) {
@@ -391,7 +419,7 @@ void SetUserPath(PathType shad_path, const fs::path& new_path) {
         return;
     }
 
-    UserPaths.insert_or_assign(shad_path, new_path);
+    GetUserPaths().insert_or_assign(shad_path, new_path);
 }
 
 std::optional<fs::path> FindGameByID(const fs::path& dir, const std::string& game_id,

@@ -281,12 +281,12 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         }
     }
     if (Hooks::Replace(module_base, Allocator, c, capacity,
-                       reinterpret_cast<const void*>(&OnAllocate)) != Hooks::Result::Hooked) {
+                       Hooks::HostTarget(&OnAllocate)) != Hooks::Result::Hooked) {
         LOG_ERROR(Render_Vulkan, "GR2port: the function at {:#x} is not the expected code",
                   Allocator.address);
     }
     if (Hooks::Replace(module_base, SortWords, c, capacity,
-                       reinterpret_cast<const void*>(&OnSortWords)) != Hooks::Result::Hooked) {
+                       Hooks::HostTarget(&OnSortWords)) != Hooks::Result::Hooked) {
         LOG_ERROR(Render_Vulkan, "GR2port: the function at {:#x} is not the expected code",
                   SortWords.address);
     }

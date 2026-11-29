@@ -273,6 +273,7 @@ Pipeline CreateGraphicsPipeline(const Device& d, const GraphicsPipelineInfo& inf
             .stage = vk::ShaderStageFlagBits::eFragment,
             .module = fragment,
             .pName = "main",
+            .pSpecializationInfo = info.fragment_specialization,
         });
     }
     const vk::PipelineVertexInputStateCreateInfo vertex_input{};

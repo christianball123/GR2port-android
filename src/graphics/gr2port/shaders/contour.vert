@@ -35,9 +35,10 @@ void main() {
         return;
     }
     const vec3 unskinned = LoadPosition(vertices, stride, table.contours[gl_DrawID].position);
-    const vec3 model = bones != 0u ? SkinPosition(unskinned, skin, palette, bones) : unskinned;
+    const mat3x4 blend = bones != 0u ? SkinRows(skin, palette, bones) : mat3x4(1.0);
+    const vec3 model = bones != 0u ? SkinnedPosition(unskinned, blend) : unskinned;
     vec3 n = LoadNormal(vertices, stride, table.contours[gl_DrawID].normal);
-    n = bones != 0u ? SkinDirection(n, skin, palette, bones) : n;
+    n = bones != 0u ? SkinnedDirection(n, blend) : n;
     const mat4 world_view = table.contours[gl_DrawID].world_view;
     gl_Position = table.contours[gl_DrawID].world_view_projection * vec4(model, 1.0);
     const vec3 view_position = (world_view * vec4(model, 1.0)).xyz;

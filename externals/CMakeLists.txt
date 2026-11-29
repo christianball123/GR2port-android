@@ -22,6 +22,9 @@ if (NOT TARGET Boost::headers)
 endif()
 
 # spdlog
+if (ANDROID AND NOT TARGET fmt::fmt)
+    FetchContent_Declare(fmt SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/fmt" OVERRIDE_FIND_PACKAGE)
+endif()
 set(SPDLOG_NO_EXCEPTIONS ON)
 set(SPDLOG_DISABLE_GLOBAL_LOGGER ON)
 if (TARGET fmt::fmt)
@@ -96,7 +99,7 @@ if (NOT TARGET GPUOpen::VulkanMemoryAllocator)
 endif()
 
 # glslang
-if (NOT TARGET glslang::glslang)
+if (NOT ANDROID AND NOT TARGET glslang::glslang)
     set(SKIP_GLSLANG_INSTALL ON CACHE BOOL "")
     set(ENABLE_GLSLANG_BINARIES ON CACHE BOOL "" FORCE)
     set(ENABLE_SPVREMAPPER OFF CACHE BOOL "")

@@ -28,6 +28,8 @@ struct Device {
     bool memory_budget = false;
     bool geometry_shaders = false;
     bool tessellation_shaders = false;
+    bool push_descriptors = false;
+    bool texture_compression_bc = false;
     /// Storage images may have formats such as R8 (shaderStorageImageExtendedFormats).
     bool storage_extended_formats = false;
     /// A lost device reports the last checkpoints (VK_NV_device_diagnostic_checkpoints).

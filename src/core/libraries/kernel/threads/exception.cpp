@@ -23,19 +23,18 @@
 
 namespace Libraries::Kernel {
 
-#ifndef _WIN32
+#if !defined(_WIN32) && defined(ARCH_X86_64)
 static thread_local ucontext_t* s_current_host_context = nullptr;
-#else
+#elif defined(_WIN32)
 static thread_local PCONTEXT s_current_host_context = nullptr;
 #endif
 
-#ifndef _WIN32
+#if !defined(_WIN32) && defined(ARCH_X86_64)
 Ucontext::Ucontext(siginfo_t const* inf, ucontext_t* raw_context) {
     if (!inf || !raw_context) {
         return;
     }
     s_current_host_context = raw_context;
-#ifdef ARCH_X86_64
 #ifdef __APPLE__
     const auto& regs = raw_context->uc_mcontext->__ss;
     uc_mcontext.mc_r8 = regs.__r8;
@@ -103,11 +102,8 @@ Ucontext::Ucontext(siginfo_t const* inf, ucontext_t* raw_context) {
     uc_mcontext.mc_rip = regs[REG_RIP];
     uc_mcontext.mc_addr = reinterpret_cast<uint64_t>(inf->si_addr);
 #endif
-#else
-#error "ucontext_t conversion not implemented for current architecture."
-#endif
 }
-#else
+#elif defined(_WIN32)
 Ucontext::Ucontext(PCONTEXT context) {
     if (!context) {
         return;
@@ -136,11 +132,11 @@ Ucontext::Ucontext(PCONTEXT context) {
 #endif
 
 void Ucontext::SyncHostFromGuest() {
+#ifdef ARCH_X86_64
     if (!s_current_host_context) {
         return;
     }
 
-#ifdef ARCH_X86_64
 #ifdef _WIN32
     s_current_host_context->R8 = uc_mcontext.mc_r8;
     s_current_host_context->R9 = uc_mcontext.mc_r9;
@@ -226,8 +222,6 @@ void Ucontext::SyncHostFromGuest() {
     // regs[REG_CSGSFS] |= (greg_t{uc_mcontext.mc_gs} << 16);
     regs[REG_RIP] = uc_mcontext.mc_rip;
 #endif
-#else
-#error "ucontext_t conversion not implemented for current architecture."
 #endif
 }
 

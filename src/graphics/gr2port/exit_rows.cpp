@@ -687,7 +687,7 @@ template <typename Function>
 bool Replace(VAddr module_base, const Hooks::Entry& entry, Xbyak::CodeGenerator& c, size_t capacity,
              Function target, Function& original) {
     const void* trampoline = nullptr;
-    if (Hooks::Replace(module_base, entry, c, capacity, reinterpret_cast<const void*>(target),
+    if (Hooks::Replace(module_base, entry, c, capacity, Hooks::HostTarget(target),
                        &trampoline) != Hooks::Result::Hooked) {
         return false;
     }

@@ -217,8 +217,8 @@ u64 ClipOf(u64 row) {
 }
 
 template <typename Function>
-Function Method(u64 row, u64 slot) {
-    return reinterpret_cast<Function>(Read<u64>(Read<u64>(row) + slot));
+GameFunction<Function> Method(u64 row, u64 slot) {
+    return {reinterpret_cast<Function>(Read<u64>(Read<u64>(row) + slot))};
 }
 
 void Show(u64 row, bool shown) {
@@ -525,7 +525,7 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     const void* trampoline = nullptr;
     if (capacity - c.getSize() < Hooks::MaxStubBytes || !Hooks::Holds(module_base, CameraPage) ||
         Hooks::Replace(module_base, CameraPage, c, capacity,
-                       reinterpret_cast<const void*>(&OnCameraPage),
+                       Hooks::HostTarget(&OnCameraPage),
                        &trampoline) != Hooks::Result::Hooked) {
         LOG_ERROR(Render_Vulkan, "GR2port: the Camera Configuration page is not the expected code");
         return false;

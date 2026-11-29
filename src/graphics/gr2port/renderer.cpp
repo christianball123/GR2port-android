@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <span>
 #include <string>
@@ -116,6 +117,9 @@ constexpr u32 MeterInterval = SurfacesInterval + 6;
 constexpr u32 BloomInterval = SurfacesInterval + 7;
 constexpr u32 PictureInterval = SurfacesInterval + 8;
 constexpr u32 ReportFrames = 600;
+#ifdef __ANDROID__
+constexpr u32 QuickReportFrames = 120;
+#endif
 constexpr vk::Format DepthFormat = vk::Format::eD32Sfloat;
 // The game's own picture: the scene's size when the chosen one finds no room.
 constexpr vk::Extent2D DefaultSceneExtent{1920, 1080};
@@ -165,6 +169,9 @@ struct Stats {
     u64 skipped = 0;
     u32 frames = 0;
     u32 timed = 0;
+    u32 failed_presents = 0;
+    u32 present_intervals = 0;
+    std::chrono::steady_clock::duration present_elapsed{};
     // Render thread time spent recording and submitting, and spent waiting for a frame slot
     // and a swapchain image.
     double work_ms = 0.0;
@@ -332,6 +339,7 @@ private:
     // With an HDR window, the display's peak in paper whites, at least 1; else 0.
     float hdr_peak = 0.0f;
     Stats stats;
+    std::chrono::steady_clock::time_point last_present{};
     Published published;
     // The settings the game started with, and what the passes run with: the stored settings
     // where they change while the game runs.
@@ -923,13 +931,8 @@ void Thread::LogShadows(const Scene::Header& header, const SceneRing::Packet& pa
     const auto* casters =
         reinterpret_cast<const Scene::Caster*>(packet.data + Scene::CastersOffset());
     for (u32 i = 0; i < std::min(header.casters, 2u); i++) {
-        const float* w = casters[i].world;
-        LOG_INFO(
-            Render_Vulkan,
-            "GR2port: caster {}: vertices {:#x} stride {} position {:#x} table {}, world row 3 "
-            "({:.2f} {:.2f} {:.2f} {:.2f})",
-            i, casters[i].vertices, casters[i].stride, casters[i].position, casters[i].table, w[12],
-            w[13], w[14], w[15]);
+        LOG_INFO(Render_Vulkan, "GR2port: caster {}: vertices {:#x} stride {} position {:#x}",
+                 i, casters[i].vertices, casters[i].stride, casters[i].position);
     }
 }
 
@@ -1111,8 +1114,11 @@ void Thread::RecordWorld(vk::CommandBuffer cmd, u32 slot_index, const Scene::Hea
         }
     }
     PassTimes::Mark(cmd, PassTimes::Pass::Occlusion);
-    DeviceLost::Mark(d, cmd, DeviceLost::Pass::Velocity);
-    Velocity::Record(cmd, drawn, packet.address);
+    if (graphics.antialiasing || graphics.motion_blur != Settings::Quality::Off ||
+        Upscaler::Active()) {
+        DeviceLost::Mark(d, cmd, DeviceLost::Pass::Velocity);
+        Velocity::Record(cmd, drawn, packet.address);
+    }
     const auto* light = reinterpret_cast<const Scene::Light*>(packet.data + Scene::LightOffset);
     ShadowTrace::Record(cmd, packet.address, drawn && light->shadow_trace != 0);
     PassTimes::Mark(cmd, PassTimes::Pass::Velocity);
@@ -1663,24 +1669,33 @@ void Thread::Frame(const SceneRing::Packet& packet) {
         Ms(wait_end - wait_start).count() + Ms(acquire_end - acquire_start).count();
     stats.wait_ms += waited;
     stats.work_ms += Ms(std::chrono::steady_clock::now() - start).count() - waited;
-    static auto last_present = std::chrono::steady_clock::now();
     const auto presenting = std::chrono::steady_clock::now();
-    stats.present_gaps[stats.frames] = static_cast<u32>(
-        std::chrono::duration_cast<std::chrono::microseconds>(presenting - last_present).count());
+    if (last_present != std::chrono::steady_clock::time_point{}) {
+        const auto gap = presenting - last_present;
+        stats.present_elapsed += gap;
+        ++stats.present_intervals;
+        stats.present_gaps[stats.frames] = static_cast<u32>(
+            std::chrono::duration_cast<std::chrono::microseconds>(gap).count());
+    }
     last_present = presenting;
     stats.frames++;
     if (!swapchain->Present(index)) {
+        ++stats.failed_presents;
         needs_swapchain = true;
     }
 }
 
 void Thread::Report() {
     PassTimes::Report();
+    Particles::ReportDrawProfile();
     const auto now = std::chrono::steady_clock::now();
-    const double seconds = std::chrono::duration<double>(now - stats.start).count();
+    const double report_seconds = std::chrono::duration<double>(now - stats.start).count();
+    const double seconds = stats.present_intervals == stats.frames
+                               ? std::chrono::duration<double>(stats.present_elapsed).count()
+                               : report_seconds;
     const u64 game_frames = Capture::Frames();
     const u64 skipped = SceneRing::Skipped();
-    const double game_fps = static_cast<double>(game_frames - stats.game_frames) / seconds;
+    const double game_fps = static_cast<double>(game_frames - stats.game_frames) / report_seconds;
     const double frames = std::max(stats.frames, 1u);
     const double timed = std::max(stats.timed, 1u);
     const double gpu_ms = stats.gpu_ms[0] / timed;
@@ -1694,15 +1709,17 @@ void Thread::Report() {
     const Deformers::Stats deformers = Deformers::TakeStats();
     const Memory::Budget budget = memory->DeviceBudget();
     LOG_INFO(Render_Vulkan,
-             "GR2port renderer: {:.1f} game frames/s, {} drawn in {:.1f} s, {} game frames "
-             "skipped, per frame {:.3f} ms of render thread work, {:.3f} ms waiting for a "
+             "GR2port renderer: {:.1f} game frames/s, {} drawn in {:.6f} s, {} game frames "
+             "skipped, {} failed presents, {} present intervals, per frame {:.3f} ms of render thread work, {:.3f} ms waiting for a "
              "frame slot and a swapchain image, {:.3f} ms on the GPU (deformers {:.3f}, cascades "
              "{:.3f} {:.3f} {:.3f}, fog {:.3f}, surfaces {:.3f}, lines {:.3f}, occlusion {:.3f}, "
              "light {:.3f}, forward {:.3f}, fog apply {:.3f}, meter {:.3f}, bloom {:.3f}, picture "
              "{:.3f}; shortest {:.3f}, deformers {:.3f}, cascades {:.3f} {:.3f} {:.3f}, fog "
              "{:.3f}, surfaces {:.3f}, lines {:.3f}, occlusion {:.3f}, light {:.3f}, forward "
              "{:.3f}, fog apply {:.3f}, meter {:.3f}, bloom {:.3f}, picture {:.3f})",
-             game_fps, stats.frames, seconds, skipped - stats.skipped, stats.work_ms / frames,
+             game_fps, stats.frames, seconds, skipped - stats.skipped, stats.failed_presents,
+             stats.present_intervals,
+             stats.work_ms / frames,
              stats.wait_ms / frames, gpu_ms, stats.gpu_ms[DeformerInterval] / timed,
              stats.gpu_ms[FirstCascadeInterval] / timed,
              stats.gpu_ms[FirstCascadeInterval + 1] / timed,
@@ -1922,6 +1939,15 @@ void Thread::Run() {
         LOG_ERROR(Render_Vulkan, "GR2port: the renderer did not start");
         return;
     }
+    u32 report_frames = ReportFrames;
+#ifdef __ANDROID__
+    std::error_code marker_error;
+    const auto marker = Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "quick-benchmark";
+    if (std::filesystem::remove(marker, marker_error)) {
+        report_frames = QuickReportFrames;
+        LOG_INFO(Render_Vulkan, "GR2port benchmark: {}-frame diagnostic windows", report_frames);
+    }
+#endif
     LogOverlays();
     KeepOverlayOffOtherAdapters(gpu_vendor, gpu_device);
     u64 seen = 0;
@@ -1944,7 +1970,7 @@ void Thread::Run() {
                          .count());
         }
         PublishStats();
-        if (stats.frames >= ReportFrames) {
+        if (stats.frames >= report_frames) {
             Report();
         }
     }

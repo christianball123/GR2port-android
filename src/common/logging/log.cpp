@@ -18,6 +18,9 @@
 #include <spdlog/sinks/msvc_sink.h>
 #include <spdlog/sinks/wincolor_sink.h>
 using spdlog_stdout = spdlog::sinks::sink;
+#elif defined(__ANDROID__)
+#include <spdlog/sinks/android_sink.h>
+using spdlog_stdout = spdlog::sinks::android_sink_mt;
 #else
 using spdlog_stdout = spdlog::sinks::stdout_color_sink_mt;
 #endif
@@ -139,6 +142,8 @@ void Setup(std::string_view log_filename) {
         g_console_sink = std::make_shared<spdlog::sinks::msvc_sink_mt>();
     }
 
+#elif defined(__ANDROID__)
+    g_console_sink = std::make_shared<spdlog_stdout>("GR2port");
 #else
     g_console_sink = UpdateColorLevels(std::make_shared<spdlog_stdout>(spdlog::color_mode::always));
 #endif

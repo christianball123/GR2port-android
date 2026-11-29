@@ -181,7 +181,6 @@ target_sources(gr2port PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/ui_items_internal.h
     ${CMAKE_CURRENT_LIST_DIR}/ui_items_passes.cpp
     ${CMAKE_CURRENT_LIST_DIR}/ui_items_text.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/upscaler.cpp
     ${CMAKE_CURRENT_LIST_DIR}/upscaler.h
     ${CMAKE_CURRENT_LIST_DIR}/vblank.cpp
     ${CMAKE_CURRENT_LIST_DIR}/vblank.h
@@ -195,6 +194,12 @@ target_sources(gr2port PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/water.h
     ${CMAKE_CURRENT_LIST_DIR}/world.cpp
     ${CMAKE_CURRENT_LIST_DIR}/world.h)
+
+if (ANDROID)
+    target_sources(gr2port PRIVATE ${PROJECT_SOURCE_DIR}/android/upscaler_off.cpp)
+else()
+    target_sources(gr2port PRIVATE ${CMAKE_CURRENT_LIST_DIR}/upscaler.cpp)
+endif()
 
 # The renderer's shaders: glslang compiles each to a SPIR-V module, spirv-opt optimises the module
 # for speed, and the module's words become a header. A driver's compiler can take minutes over
@@ -218,10 +223,10 @@ function(gr2port_add_shader FILENAME SHADER_NAME)
     add_custom_command(
         OUTPUT ${SPIRV_FILE} ${HEADER_FILE}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${GR2PORT_SHADER_DIR}
-        COMMAND ${GR2PORT_GLSLANG} --target-env vulkan1.3 ${ARGN}
+        COMMAND $<TARGET_FILE:${GR2PORT_GLSLANG}> --target-env vulkan1.3 ${ARGN}
                 -o ${SPIRV_FILE} --depfile ${DEPFILE}
                 ${GR2PORT_DIR}/shaders/${FILENAME}
-        COMMAND spirv-opt -O ${SPIRV_FILE} -o ${SPIRV_FILE}
+        COMMAND $<TARGET_FILE:spirv-opt> -O ${SPIRV_FILE} -o ${SPIRV_FILE}
         COMMAND ${CMAKE_COMMAND} "-DSPIRV_FILE=${SPIRV_FILE}" "-DHEADER_FILE=${HEADER_FILE}"
                 "-DSYMBOL=${SYMBOL}" -P ${GR2PORT_HEADER_SCRIPT}
         DEPENDS ${GR2PORT_GLSLANG} spirv-opt ${GR2PORT_DIR}/shaders/${FILENAME}
@@ -252,6 +257,7 @@ gr2port_add_shader(light_grid.comp light_grid_comp)
 gr2port_add_shader(particle_active.comp particle_active_comp)
 gr2port_add_shader(particle_step.comp particle_step_comp)
 gr2port_add_shader(particle_half.frag particle_half_frag)
+gr2port_add_shader(particle_half.frag particle_half_composite_frag -DHALF_COMPOSITE=1)
 gr2port_add_shader(antialias_off.comp antialias_off_comp)
 gr2port_add_shader(upscale_sharpen.comp upscale_sharpen_comp)
 gr2port_add_shader(collision_backup.comp collision_backup_comp)

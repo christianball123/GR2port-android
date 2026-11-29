@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 GR2port
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <bit>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -340,15 +341,28 @@ s32 PS4_SYSV_ABI sceAudioOutOpen(UserService::OrbisUserServiceUserId user_id,
             throw std::bad_alloc();
         }
 
-        // Start output thread - pass shared_ptr by value to keep port alive
-        port->output_thread.Run([port](std::stop_token stop) { AudioOutputThread(port, stop); });
-
         // Set initial volume
         port->impl->SetVolume(port->volume);
 
+        // Start output thread - pass shared_ptr by value to keep port alive
+#ifdef __ANDROID__
+        // The audio worker only calls host code and does not need guest TLS or a guest stack.
+        port->output_thread = std::jthread([port](std::stop_token stop) {
+            AudioOutputThread(port, stop);
+        });
+#else
+        port->output_thread.Run([port](std::stop_token stop) { AudioOutputThread(port, stop); });
+#endif
+
     } catch (const std::bad_alloc&) {
+        if (port) {
+            std::free(port->output_buffer);
+        }
         return ORBIS_AUDIO_OUT_ERROR_OUT_OF_MEMORY;
     } catch (const std::exception& e) {
+        if (port) {
+            std::free(port->output_buffer);
+        }
         LOG_ERROR(Lib_AudioOut, "Failed to open audio port: {}", e.what());
         return ORBIS_AUDIO_OUT_ERROR_TRANS_EVENT;
     }
@@ -415,7 +429,14 @@ s32 PS4_SYSV_ABI sceAudioOutClose(s32 handle) {
     port->output_cv.notify_all();
 
     // Stop the output thread.
+#ifdef __ANDROID__
+    if (port->output_thread.joinable()) {
+        port->output_thread.request_stop();
+        port->output_thread.join();
+    }
+#else
     port->output_thread.Stop();
+#endif
 
     {
         std::unique_lock port_lock{port->mutex};
@@ -426,6 +447,25 @@ s32 PS4_SYSV_ABI sceAudioOutClose(s32 handle) {
     LOG_DEBUG(Lib_AudioOut, "Closed audio port {}", port_id);
     return ORBIS_OK;
 }
+
+#ifdef __ANDROID__
+u64 GetAndroidSubmittedBlocks(s32 handle) {
+    const int port_id = GetPortId(handle);
+    if (port_id < 0) {
+        return 0;
+    }
+    std::shared_ptr<PortOut> port;
+    {
+        std::shared_lock lock{port_table_mutex};
+        port = port_table[port_id];
+    }
+    if (!port) {
+        return 0;
+    }
+    std::unique_lock lock{port->mutex};
+    return port->impl ? port->impl->GetSubmittedBlocks() : 0;
+}
+#endif
 
 s32 PS4_SYSV_ABI sceAudioOutGetLastOutputTime(s32 handle, u64* output_time) {
     if (lazy_init.load(std::memory_order_relaxed) == 0 || audio == nullptr) {
@@ -1132,6 +1172,15 @@ s32 PS4_SYSV_ABI sceAudioOutSetSystemDebugState() {
     return ORBIS_OK;
 }
 
+#ifdef GR2_ANDROID_FEX
+static s32 OpenGuestAudioPort(UserService::OrbisUserServiceUserId user_id,
+                             OrbisAudioOutPort port_type, s32 index, u32 length, u32 sample_rate,
+                             u32 param_type) {
+    return sceAudioOutOpen(user_id, port_type, index, length, sample_rate,
+                           std::bit_cast<OrbisAudioOutParamExtendedInformation>(param_type));
+}
+#endif
+
 void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("cx2dYFbzIAg", "libSceAudioOutDeviceService", 1, "libSceAudioOut",
                  sceAudioOutDeviceIdOpen);
@@ -1185,7 +1234,11 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
                  sceAudioOutMasteringSetParam);
     LIB_FUNCTION("RVWtUgoif5o", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutMasteringTerm);
     LIB_FUNCTION("-LXhcGARw3k", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutMbusInit);
+#ifdef GR2_ANDROID_FEX
+    LIB_FUNCTION("ekNvsT22rsY", "libSceAudioOut", 1, "libSceAudioOut", OpenGuestAudioPort);
+#else
     LIB_FUNCTION("ekNvsT22rsY", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutOpen);
+#endif
     LIB_FUNCTION("qLpSK75lXI4", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutOpenEx);
     LIB_FUNCTION("QOQtbeDqsT4", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutOutput);
     LIB_FUNCTION("w3PdaSTSwGE", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutOutputs);

@@ -8,7 +8,6 @@
 
 layout(push_constant) uniform Constants {
     Casters scene_casters;
-    Shadows shadows;
     uint cascade;
 };
 
@@ -18,15 +17,13 @@ layout(location = 1) flat out uint texture_index;
 layout(location = 2) flat out float alpha_reference;
 #endif
 
-// A caster in one cascade, as the game's vertex program draws it: the skinned position, the world
-// matrix, then the cascade's view-projection, with depth clamped to the near plane (pancaking).
+// A caster in one cascade, with depth clamped to the near plane (pancaking).
 void main() {
     Casters casters = scene_casters;
     const uint i = gl_BaseInstance;
-    // A blanked record, or a caster of a table past the cascade's, draws nothing.
-    if (!Loadable(casters.casters[i].vertices, casters.casters[i].bones, casters.casters[i].skin,
-                  casters.casters[i].palette) ||
-        casters.casters[i].table >= CasterTables) {
+    // A blanked record draws nothing.
+    if (!Loadable(casters.casters[i].vertices, casters.casters[i].bones,
+                  casters.casters[i].skin, casters.casters[i].palette)) {
         gl_Position = vec4(0.0);
         return;
     }
@@ -36,9 +33,7 @@ void main() {
     if (bones != 0u) {
         model = SkinPosition(model, casters.casters[i].skin, casters.casters[i].palette, bones);
     }
-    const vec4 position = vec4(model, 1.0);
-    const vec4 world = casters.casters[i].world * position;
-    vec4 clip = shadows.view_projection[cascade * CasterTables + casters.casters[i].table] * world;
+    vec4 clip = casters.casters[i].clip_from_model[cascade] * vec4(model, 1.0);
     if (clip.w > 0.5) {
         clip.z = max(-clip.w, clip.z);
     }

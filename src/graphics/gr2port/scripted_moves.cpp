@@ -232,19 +232,19 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_frame_share = reinterpret_cast<const float*>(code(FrameShare));
 
     const void* script_move = c.getCurr();
-    c.mov(rax, reinterpret_cast<u64>(&OnScriptMove));
+    c.mov(rax, reinterpret_cast<u64>(Hooks::HostTarget(&OnScriptMove)));
     c.call(rax);
     c.jmp(code(ScriptMoveNext));
 
     const void* after_scripts = c.getCurr();
-    c.mov(rax, reinterpret_cast<u64>(&OnAfterScripts));
+    c.mov(rax, reinterpret_cast<u64>(Hooks::HostTarget(&OnAfterScripts)));
     c.call(rax);
     c.movzx(eax, byte[rip + code(AfterScriptsByte)]);
     c.jmp(code(AfterScriptsNext));
 
     const void* camera = c.getCurr();
     c.call(code(CameraFunction));
-    c.mov(rax, reinterpret_cast<u64>(&OnAfterCamera));
+    c.mov(rax, reinterpret_cast<u64>(Hooks::HostTarget(&OnAfterCamera)));
     c.call(rax);
     c.jmp(code(CameraCallNext));
 

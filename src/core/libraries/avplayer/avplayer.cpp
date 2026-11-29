@@ -226,7 +226,7 @@ s32 PS4_SYSV_ABI sceAvPlayerSetTrickSpeed(AvPlayerHandle handle, s32 trick_speed
 }
 
 s32 PS4_SYSV_ABI sceAvPlayerStart(AvPlayerHandle handle) {
-    LOG_TRACE(Lib_AvPlayer, "called");
+    LOG_DEBUG(Lib_AvPlayer, "handle = {}", static_cast<const void*>(handle));
     if (handle == nullptr) {
         return ORBIS_AVPLAYER_ERROR_INVALID_PARAMS;
     }

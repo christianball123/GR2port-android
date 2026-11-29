@@ -106,6 +106,7 @@ std::array<vk::ImageView, DepthLevels> g_depth_level_views;
 std::array<vk::DescriptorSet, DepthLevels> g_depth_level_sets;
 // The surface pipelines, in the order of the draw lists.
 std::array<Pipeline, 4> g_surface_pipelines;
+std::array<Pipeline, 2> g_simple_surface_pipelines;
 Pipeline g_decals;
 Pipeline g_light;
 Pipeline g_lines_pipeline;
@@ -212,13 +213,27 @@ void WrittenBarrier(vk::CommandBuffer cmd) {
 }
 
 Pipeline CreateSurfacePipeline(const Device& d, vk::Format depth_format,
-                               std::span<const u32> fragment, vk::CullModeFlags cull) {
+                               std::span<const u32> fragment, vk::CullModeFlags cull,
+                               bool simple = false) {
     static_assert(sizeof(SurfacePush) <= Catcher::Counts::Offset);
     const std::array texture_set{Textures::SetLayout()};
+    constexpr std::array<vk::SpecializationMapEntry, 2> entries{{
+        {.constantID = 101, .offset = 0, .size = sizeof(VkBool32)},
+        {.constantID = 102, .offset = sizeof(VkBool32), .size = sizeof(VkBool32)},
+    }};
+    const std::array<VkBool32, 2> specialization{VK_FALSE, simple ? VK_TRUE : VK_FALSE};
+    const vk::SpecializationInfo direct{
+        .mapEntryCount = static_cast<u32>(entries.size()),
+        .pMapEntries = entries.data(),
+        .dataSize = sizeof(specialization),
+        .pData = specialization.data(),
+    };
+    const bool turnip = d.driver_id == vk::DriverId::eMesaTurnip;
     const Pipeline pipeline = CreateGraphicsPipeline(
         d, {
                .vertex = WORLD_VERT,
                .fragment = fragment,
+               .fragment_specialization = turnip && !Catcher::On ? &direct : nullptr,
                .colors = SurfaceFormats,
                .depth = depth_format,
                .cull = cull,
@@ -358,6 +373,12 @@ bool Start(const Device& device, Memory& memory, vk::Format depth_format, vk::Fo
                            CreateSurfacePipeline(device, depth_format, opaque, None),
                            CreateSurfacePipeline(device, depth_format, tested, Back),
                            CreateSurfacePipeline(device, depth_format, tested, None)};
+    if (device.driver_id == vk::DriverId::eMesaTurnip && !Catcher::On) {
+        g_simple_surface_pipelines = {
+            CreateSurfacePipeline(device, depth_format, opaque, Back, true),
+            CreateSurfacePipeline(device, depth_format, opaque, None, true),
+        };
+    }
     const std::array decal_sets{Textures::SetLayout(), g_set_layout};
     g_decals = CreateGraphicsPipeline(device, {
                                                   .vertex = WORLD_DECAL_VERT,
@@ -604,19 +625,66 @@ void RecordSurfaces(vk::CommandBuffer cmd, const Scene::Header& header, const u8
         .materials = address + Scene::MaterialsOffset(),
         .layer_materials = address + Scene::LayerMaterialsOffset(),
     };
+    const auto* commands = reinterpret_cast<const Scene::Command*>(packet + Scene::CommandsOffset());
+    const auto* draws = reinterpret_cast<const Scene::Draw*>(packet + Scene::DrawsOffset);
+    const auto* materials = reinterpret_cast<const Scene::Material*>(packet + Scene::MaterialsOffset());
+    const auto simple_material = [&](const Scene::Command& command) {
+        if (command.first_instance >= header.draws) {
+            return false;
+        }
+        const u32 material = draws[command.first_instance].material;
+        if (material == 0) {
+            return true;
+        }
+        if (material > header.materials) {
+            return false;
+        }
+        const Scene::Material& entry = materials[material - 1];
+        constexpr u32 Complex = Scene::MaterialLayered | Scene::MaterialLayers |
+                                Scene::MaterialGem | Scene::MaterialRooms;
+        return (entry.flags & Complex) == 0 &&
+               (entry.normal_map == 0 || (entry.parallax == 0.0f && entry.layered_parallax == 0.0f));
+    };
     u64 first = 0;
     for (u32 list = 0; drawn && list < g_surface_pipelines.size(); list++) {
         const u32 count = header.draw_commands[list];
-        if (count != 0) {
-            const Pipeline& pipeline = g_surface_pipelines[list];
+        const auto record = [&](const Pipeline& pipeline, u32 start, u32 length) {
             cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline.pipeline, dl);
             cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipeline.layout, 0,
                                    Textures::Set(), {}, dl);
             cmd.pushConstants(pipeline.layout, vk::ShaderStageFlagBits::eAllGraphics, 0,
                               sizeof(push), &push, dl);
             cmd.drawIndexedIndirect(
-                buffer, offset + Scene::CommandsOffset() + first * sizeof(Scene::Command), count,
+                buffer, offset + Scene::CommandsOffset() + (first + start) * sizeof(Scene::Command), length,
                 sizeof(Scene::Command), dl);
+        };
+        if (count != 0) {
+            const Pipeline& general = g_surface_pipelines[list];
+            u32 pending = 0;
+            if (list < g_simple_surface_pipelines.size() && g_simple_surface_pipelines[list].pipeline) {
+                constexpr u32 MinSimpleRun = 16;
+                for (u32 start = 0; start < count;) {
+                    if (!simple_material(commands[first + start])) {
+                        ++start;
+                        continue;
+                    }
+                    u32 end = start + 1;
+                    while (end < count && simple_material(commands[first + end])) {
+                        ++end;
+                    }
+                    if (end - start >= MinSimpleRun) {
+                        if (pending < start) {
+                            record(general, pending, start - pending);
+                        }
+                        record(g_simple_surface_pipelines[list], start, end - start);
+                        pending = end;
+                    }
+                    start = end;
+                }
+            }
+            if (pending < count) {
+                record(general, pending, count - pending);
+            }
         }
         first += count;
     }

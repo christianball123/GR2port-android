@@ -181,6 +181,8 @@ bool AvPlayerState::GetStreamInfo(u32 stream_index, AvPlayerStreamInfo& info) {
 // Called inside GAME thread
 bool AvPlayerState::Start() {
     std::unique_lock lock(m_source_mutex);
+    LOG_DEBUG(Lib_AvPlayer, "Playback start requested in state {}",
+              magic_enum::enum_name(m_current_state.load()));
     if (m_current_state == AvState::Ready || m_current_state == AvState::Stop || Stop()) {
         m_eof_stop_event_sent = false;
         SetState(AvState::Starting);

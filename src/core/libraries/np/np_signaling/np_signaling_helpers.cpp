@@ -27,6 +27,7 @@
 #include "core/libraries/np/np_signaling/np_signaling_transport.h"
 #include "core/libraries/np/signaling_handler.h"
 #include "core/memory.h"
+#include "core/recompiled/recompiled.h"
 
 namespace Libraries::Np::NpSignaling::Helpers {
 
@@ -325,8 +326,9 @@ static void DispatchThreadMain() {
                       dispatch.conn_id, dispatch.event_type,
                       SignalingEventName(dispatch.event_type), dispatch.error_code,
                       fmt::ptr(dispatch.callback_arg));
-            dispatch.callback(static_cast<u32>(dispatch.ctx_id), static_cast<u32>(dispatch.conn_id),
-                              dispatch.event_type, dispatch.error_code, dispatch.callback_arg);
+            Core::Recompiled::Call(dispatch.callback, static_cast<u32>(dispatch.ctx_id),
+                                   static_cast<u32>(dispatch.conn_id), dispatch.event_type,
+                                   dispatch.error_code, dispatch.callback_arg);
         }
     }
 }

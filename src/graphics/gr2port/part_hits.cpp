@@ -127,7 +127,7 @@ void PS4_SYSV_ABI OnPartEvent(VAddr part, VAddr event) {
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     const void* original = nullptr;
     if (!Hooks::Hooked(Hooks::Replace(module_base, PartEvent, c, capacity,
-                                      reinterpret_cast<const void*>(&OnPartEvent), &original))) {
+                                      Hooks::HostTarget(&OnPartEvent), &original))) {
         LOG_ERROR(Render_Vulkan, "GR2port: the body part's hit is not the expected code");
         return false;
     }

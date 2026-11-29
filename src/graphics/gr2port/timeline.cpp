@@ -302,7 +302,7 @@ const void* ClipStub(Xbyak::CodeGenerator& c, const Xbyak::Address& frame_in_cli
     const void* stub = c.getCurr();
     c.add(eax, frame_in_clip);
     c.imul(eax, eax, TicksPerFrame);
-    EmitCall(c, reinterpret_cast<const void*>(&ClipTicks), nullptr, Use::AddToEax);
+    EmitCall(c, Hooks::HostTarget(&ClipTicks), nullptr, Use::AddToEax);
     c.jmp(Code(next));
     return stub;
 }
@@ -329,7 +329,7 @@ bool InstallSampling(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity
     }
     const void* original = nullptr;
     if (!Hooks::Hooked(Hooks::ObserveEntry(module_base, Player, c, capacity, &OnPlayer, 0)) ||
-        Hooks::Replace(module_base, Curves, c, capacity, reinterpret_cast<const void*>(&OnCurves),
+        Hooks::Replace(module_base, Curves, c, capacity, Hooks::HostTarget(&OnCurves),
                        &original) != Hooks::Result::Hooked) {
         LOG_ERROR(Render_Vulkan, "GR2port: the timeline player is not the expected code");
         return false;
@@ -342,7 +342,7 @@ bool InstallSampling(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity
     c.or_(bl, r10b);
     c.test(bl, bl);
     c.jnz(open, Xbyak::CodeGenerator::T_NEAR);
-    EmitCall(c, reinterpret_cast<const void*>(&OpenGate), nullptr, Use::OrIntoBl);
+    EmitCall(c, Hooks::HostTarget(&OpenGate), nullptr, Use::OrIntoBl);
     c.L(open);
     c.jmp(Code(GateNext));
     const void* actor_clip = ClipStub(c, dword[r9 + 0xb0], ActorClipNext);
@@ -352,20 +352,20 @@ bool InstallSampling(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity
     const void* actor_root = c.getCurr();
     c.add(eax, dword[rbx + TrackFrame]);
     c.imul(eax, eax, TicksPerFrame);
-    EmitCall(c, reinterpret_cast<const void*>(&ActorTicks), &rbx, Use::AddToEax);
+    EmitCall(c, Hooks::HostTarget(&ActorTicks), &rbx, Use::AddToEax);
     c.jmp(Code(ActorRootNext));
     const void* actor_properties = c.getCurr();
     c.push(rax);
     c.imul(eax, dword[rax + TrackFrame], TicksPerFrame);
-    EmitCall(c, reinterpret_cast<const void*>(&ActorTicks), PushedArgument, Use::AddToEax);
+    EmitCall(c, Hooks::HostTarget(&ActorTicks), PushedArgument, Use::AddToEax);
     c.lea(rsp, ptr[rsp + 8]);
     c.jmp(Code(ActorPropertiesNext));
     const void* actor_spin = c.getCurr();
     c.imul(edx, dword[rcx + TrackFrame], TicksPerFrame);
-    EmitCall(c, reinterpret_cast<const void*>(&ActorTicks), &rcx, Use::AddToEdx);
+    EmitCall(c, Hooks::HostTarget(&ActorTicks), &rcx, Use::AddToEdx);
     c.jmp(Code(ActorSpinNext));
     const void* stepped = c.getCurr();
-    EmitCall(c, reinterpret_cast<const void*>(&OnStepped), &r12, Use::None);
+    EmitCall(c, Hooks::HostTarget(&OnStepped), &r12, Use::None);
     c.cmp(byte[r12 + NodePlaying], 0);
     c.jmp(Code(SteppedNext));
 
@@ -391,7 +391,7 @@ bool InstallSampling(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_base = module_base;
     const void* original = nullptr;
-    if (Hooks::Replace(module_base, Apply, c, capacity, reinterpret_cast<const void*>(&OnApply),
+    if (Hooks::Replace(module_base, Apply, c, capacity, Hooks::HostTarget(&OnApply),
                        &original) != Hooks::Result::Hooked) {
         LOG_ERROR(Render_Vulkan, "GR2port: the camera node's application is not the expected code");
         return false;

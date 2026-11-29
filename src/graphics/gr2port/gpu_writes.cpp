@@ -98,13 +98,13 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         return false;
     }
     return Hooks::Hooked(Hooks::Replace(module_base, EndOfPipe, c, capacity,
-                                        reinterpret_cast<const void*>(&OnEndOfPipe))) &&
+                                        Hooks::HostTarget(&OnEndOfPipe))) &&
            Hooks::Hooked(Hooks::Replace(module_base, EndOfShader, c, capacity,
-                                        reinterpret_cast<const void*>(&OnEndOfShader))) &&
+                                        Hooks::HostTarget(&OnEndOfShader))) &&
            Hooks::Hooked(Hooks::Replace(module_base, DataInline, c, capacity,
-                                        reinterpret_cast<const void*>(&OnDataInline))) &&
+                                        Hooks::HostTarget(&OnDataInline))) &&
            Hooks::Hooked(Hooks::Replace(module_base, ReleaseMem, c, capacity,
-                                        reinterpret_cast<const void*>(&OnReleaseMem)));
+                                        Hooks::HostTarget(&OnReleaseMem)));
 }
 
 } // namespace Gr2Port::GpuWrites

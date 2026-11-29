@@ -12,6 +12,10 @@
 #include <CLI/CLI.hpp>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_messagebox.h>
+#ifdef __ANDROID__
+#include <SDL3/SDL_main.h>
+#include "android/app/renderer_smoke.h"
+#endif
 
 #include "GR2port.h"
 #include "common/arch.h"
@@ -40,7 +44,7 @@
 #include "launcher/launcher.h"
 #elif defined(__APPLE__)
 #include <sys/sysctl.h>
-#elif defined(__linux__)
+#elif defined(__linux__) && !defined(__ANDROID__)
 #include "launcher/launcher.h"
 #endif
 
@@ -124,6 +128,12 @@ int main(int argc, char* argv[]) {
                  "Add the developers' files to the log folder, which holds log.txt alone");
     app.add_flag("--gpu-trace", gpuTrace,
                  "Trace the passes the GPU begins, for the log of a lost device");
+#ifdef __ANDROID__
+    bool rendererSmoke = false;
+    bool audioSmoke = false;
+    app.add_flag("--android-renderer-smoke", rendererSmoke, "Test the Android renderer without a game dump");
+    app.add_flag("--android-audio-smoke", audioSmoke, "Test Android audio without a game dump");
+#endif
 
     app.add_option("--add-game-folder", addGameFolder)->check(CLI::ExistingDirectory);
     app.add_option("--set-addon-folder", setAddonFolder)->check(CLI::ExistingDirectory);
@@ -187,6 +197,14 @@ int main(int argc, char* argv[]) {
     // Load configurations
     EmulatorSettings.Load();
     UserSettings.Load();
+#ifdef __ANDROID__
+    if (rendererSmoke) {
+        return Gr2Port::Android::RunRendererSmoke();
+    }
+    if (audioSmoke) {
+        return Gr2Port::Android::RunAudioSmoke();
+    }
+#endif
     Core::Recompiled::Configure();
 
     // ---- Utility commands ----
@@ -231,7 +249,7 @@ int main(int argc, char* argv[]) {
     }
     PromptPacks::InstallBundled();
 
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
     if (!noLauncher && !IPC::Instance().IsEnabled() && !Gr2Port::Launcher::Run()) {
         return 0;
     }

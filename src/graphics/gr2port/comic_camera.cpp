@@ -129,7 +129,7 @@ const void* FractionStub(Xbyak::CodeGenerator& c, const Xbyak::Xmm& from, const 
     }
     c.vmovaps(xmm0, from);
     c.mov(rdi, reinterpret_cast<u64>(rest));
-    c.mov(rax, reinterpret_cast<u64>(&StepFraction));
+    c.mov(rax, reinterpret_cast<u64>(Hooks::HostTarget(&StepFraction)));
     c.call(rax);
     c.vshufps(xmm0, xmm0, xmm0, 0);
     c.vmovdqu(ptr[rsp + to.getIdx() * VectorBytes], ymm0);

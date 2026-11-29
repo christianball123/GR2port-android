@@ -71,7 +71,8 @@ void main() {
         return;
     }
     const vec3 unskinned = LoadPosition(vertices, stride, draws.draws[gl_BaseInstance].position);
-    const vec3 model = bones != 0u ? SkinPosition(unskinned, skin, palette, bones) : unskinned;
+    const mat3x4 blend = bones != 0u ? SkinRows(skin, palette, bones) : mat3x4(1.0);
+    const vec3 model = bones != 0u ? SkinnedPosition(unskinned, blend) : unskinned;
     const mat4 world_view = draws.draws[gl_BaseInstance].world_view;
     view_position = (world_view * vec4(model, 1.0)).xyz;
     vec4 clip = draws.draws[gl_BaseInstance].world_view_projection * vec4(model, 1.0);
@@ -89,7 +90,7 @@ void main() {
     const uint normal_element = draws.draws[gl_BaseInstance].normal;
     vec3 n = (normal_element >> 8) != 0u ? LoadNormal(vertices, stride, normal_element)
                                          : vec3(0.0, 0.0, 1.0);
-    n = bones != 0u ? SkinDirection(n, skin, palette, bones) : n;
+    n = bones != 0u ? SkinnedDirection(n, blend) : n;
     n = mat3(world_view) * n;
     float rim = 1.0;
     const uint index = draws.draws[gl_BaseInstance].material - 1u;
@@ -109,7 +110,7 @@ void main() {
     tangent = vec4(1.0, 0.0, 0.0, 1.0);
     if ((tangent_element >> 8) != 0u) {
         const vec4 t = LoadTangent(vertices, stride, tangent_element);
-        const vec3 turned = bones != 0u ? SkinDirection(t.xyz, skin, palette, bones) : t.xyz;
+        const vec3 turned = bones != 0u ? SkinnedDirection(t.xyz, blend) : t.xyz;
         tangent = vec4(normalize(mat3(world_view) * turned), -t.w);
     }
     const uint color_element = draws.draws[gl_BaseInstance].vertex_color;

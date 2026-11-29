@@ -125,7 +125,11 @@ struct PortOut {
     std::condition_variable_any output_cv;
     bool output_ready = false;
     bool closing = false;
+#ifdef __ANDROID__
+    std::jthread output_thread{};
+#else
     Kernel::Thread output_thread{};
+#endif
 
     OrbisAudioOutPort type;
     AudioFormatInfo format_info;
@@ -183,6 +187,9 @@ s32 PS4_SYSV_ABI sceAudioOutOpen(UserService::OrbisUserServiceUserId user_id,
 s32 PS4_SYSV_ABI sceAudioOutOpenEx();
 s32 PS4_SYSV_ABI sceAudioOutOutput(s32 handle, void* ptr);
 s32 PS4_SYSV_ABI sceAudioOutOutputs(OrbisAudioOutOutputParam* param, u32 num);
+#ifdef __ANDROID__
+u64 GetAndroidSubmittedBlocks(s32 handle);
+#endif
 s32 PS4_SYSV_ABI sceAudioOutPtClose();
 s32 PS4_SYSV_ABI sceAudioOutPtGetLastOutputTime();
 s32 PS4_SYSV_ABI sceAudioOutPtOpen();

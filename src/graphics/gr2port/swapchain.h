@@ -13,7 +13,7 @@ namespace Gr2Port {
 /// FIFO. Each image has its own semaphore for the end of the frame drawn into it.
 class Swapchain {
 public:
-    explicit Swapchain(const Device& device) : d{device} {}
+    explicit Swapchain(Device& device) : d{device} {}
 
     /// Creates the swapchain at the window's size, replacing the current one. The device must
     /// be idle.
@@ -53,7 +53,10 @@ public:
 private:
     void Destroy();
 
-    const Device& d;
+    Device& d;
+#ifdef __ANDROID__
+    bool surface_lost = false;
+#endif
     vk::SwapchainKHR swapchain;
     vk::Format format = vk::Format::eUndefined;
     bool hdr_wanted = false;

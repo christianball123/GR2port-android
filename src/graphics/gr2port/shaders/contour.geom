@@ -37,21 +37,20 @@ void EmitRibbon(vec2 xy, float z, float w, vec4 value) {
 
 // One edge of the triangle, when its neighbour across the edge turns away: a ribbon around the
 // edge's two vertices, its outer side pushed back in depth so that the character covers it.
-void Edge(int a, int adjacent, int b, int opposite, float turn) {
-    const vec3 pa = Ndc(a);
-    const vec3 pb = Ndc(b);
-    const vec3 po = Ndc(opposite);
+void Edge(int a, int adjacent, int b, vec3 pa, vec3 pb, vec3 po, float turn) {
     const vec3 pn = Ndc(adjacent);
     // An edge with no neighbour repeats the opposite vertex.
     if (any(equal(pn, po))) {
         return;
     }
-    const vec3 along = normalize(pb - pa);
-    const vec3 to_neighbour = normalize(pn - pa);
-    const float neighbour_turn = to_neighbour.x * along.y - to_neighbour.y * along.x;
-    if (neighbour_turn > 0.0) {
+    const vec3 edge = pb - pa;
+    const vec3 neighbour = pn - pa;
+    if (neighbour.x * edge.y - neighbour.y * edge.x > 0.0) {
         return;
     }
+    const vec3 along = normalize(edge);
+    const vec3 to_neighbour = normalize(neighbour);
+    const float neighbour_turn = to_neighbour.x * along.y - to_neighbour.y * along.x;
     Contours table = scene_contours;
     const uint index = contour_index[0];
     const vec2 inverse_z = table.contours[index].inverse_z;
@@ -106,13 +105,15 @@ void main() {
     const vec3 p0 = Ndc(0);
     const vec3 p2 = Ndc(2);
     const vec3 p4 = Ndc(4);
-    const vec3 first = normalize(p2 - p0);
-    const vec3 second = normalize(p4 - p2);
-    const float turn = first.x * second.y - first.y * second.x;
-    if (turn < 0.0) {
+    const vec3 edge_0 = p2 - p0;
+    const vec3 edge_1 = p4 - p2;
+    if (edge_0.x * edge_1.y - edge_0.y * edge_1.x < 0.0) {
         return;
     }
-    Edge(0, 1, 2, 4, turn);
-    Edge(2, 3, 4, 0, turn);
-    Edge(4, 5, 0, 2, turn);
+    const vec3 first = normalize(edge_0);
+    const vec3 second = normalize(edge_1);
+    const float turn = first.x * second.y - first.y * second.x;
+    Edge(0, 1, 2, p0, p2, p4, turn);
+    Edge(2, 3, 4, p2, p4, p0, turn);
+    Edge(4, 5, 0, p4, p0, p2, turn);
 }

@@ -4,9 +4,13 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <immintrin.h>
 
+#include "common/arch.h"
 #include "core/recompiled/recompiled.h"
+
+#if defined(ARCH_X86_64)
+#include <immintrin.h>
+#endif
 #include "graphics/gr2port/ui_items_internal.h"
 
 // The screen drawing's full-screen passes: the HUD glow's fill, threshold, blurs and composite,
@@ -259,9 +263,13 @@ Draw Conversion(VAddr frame, VAddr target, u32 blend) {
 
 // 1 / x as the game computes it: rcpps, then one Newton step. rcpss gives each lane's rcpps.
 float Reciprocal(float x) {
+#if defined(ARCH_X86_64)
     const float guess = _mm_cvtss_f32(_mm_rcp_ss(_mm_set_ss(x)));
     const float error = 1.0f - x * guess;
     return guess + guess * error;
+#else
+    return 1.0f / x;
+#endif
 }
 
 // FUN_013edee0's tap weights: exp(-k * k / 2 / sigma) for k = 0 to 15, over their sum with each

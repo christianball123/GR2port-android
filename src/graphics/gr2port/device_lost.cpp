@@ -17,13 +17,17 @@
 #include <vector>
 
 #include <fmt/format.h>
-#include <immintrin.h>
 
+#include "common/arch.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
 #include "graphics/gr2port/catcher.h"
 #include "graphics/gr2port/device_lost.h"
 #include "graphics/gr2port/memory.h"
+
+#if defined(ARCH_X86_64)
+#include <immintrin.h>
+#endif
 #include "graphics/gr2port/scene.h"
 
 namespace Gr2Port::DeviceLost {
@@ -146,12 +150,16 @@ bool Live(u64 address, Range& hit) {
 // that hold it far faster than a plain load does.
 template <typename T>
 T Load(const u8* record, u64 offset) {
+    T value;
+#if defined(ARCH_X86_64)
     const uintptr_t at = reinterpret_cast<uintptr_t>(record) + offset;
     alignas(16) std::array<u8, 16> block;
     _mm_store_si128(reinterpret_cast<__m128i*>(block.data()),
                     _mm_stream_load_si128(reinterpret_cast<__m128i*>(at & ~uintptr_t{15})));
-    T value;
     std::memcpy(&value, block.data() + (at & 15), sizeof(value));
+#else
+    std::memcpy(&value, record + offset, sizeof(value));
+#endif
     return value;
 }
 

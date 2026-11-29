@@ -16,6 +16,7 @@
 #include "core/libraries/np/np_common.h"
 #include "core/libraries/np/np_error.h"
 #include "core/libraries/np/np_types.h"
+#include "core/recompiled/recompiled.h"
 
 namespace Libraries::Np::NpCommon {
 
@@ -68,7 +69,7 @@ void* PS4_SYSV_ABI NpCalloutThreadMain(void* arg) {
                 ctx->head = entry->next;
                 sceNpMutexUnlock(mutex);
                 if (entry->handler != nullptr) {
-                    entry->handler(entry->arg);
+                    Core::Recompiled::Call(entry->handler, entry->arg);
                 }
                 sceNpMutexLock(mutex);
                 continue;

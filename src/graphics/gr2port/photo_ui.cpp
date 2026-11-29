@@ -186,7 +186,7 @@ bool AddRow(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
     const void* gesture_draw = nullptr;
     if (!Hooks::Hooked(Hooks::Replace(module_base, GestureDraw, c, capacity,
-                                      reinterpret_cast<const void*>(&DrawGesture),
+                                      Hooks::HostTarget(&DrawGesture),
                                       &gesture_draw))) {
         LOG_ERROR(Render_Vulkan, "GR2port: the gesture window's drawing is not the expected code");
         return false;
@@ -198,7 +198,7 @@ bool AddRow(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
 bool RouteItems(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     const void* const item_call = c.getCurr();
     c.mov(rdi, rbx);
-    c.mov(rax, reinterpret_cast<u64>(&RunItem));
+    c.mov(rax, reinterpret_cast<u64>(Hooks::HostTarget(&RunItem)));
     c.call(rax);
     c.jmp(Hooks::Code(module_base, ItemCallNext), Xbyak::CodeGenerator::T_NEAR);
     if (Hooks::Replace(module_base, ItemCall, c, capacity, item_call) != Hooks::Result::Hooked) {

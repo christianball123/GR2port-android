@@ -1080,8 +1080,9 @@ public:
 
     // Keeps the side planes of a cascade's view-projection for a caster table: matrix as the
     // shader multiplies it, clip = matrix * world.
-    void SetCasterClip(u32 cascade, u32 table, const float* matrix) {
+    void SetCasterClip(u32 cascade, u32 table, const Matrix& matrix) {
         CasterClip& clip = caster_clips[cascade * Scene::CasterTables + table];
+        clip.view_projection = matrix;
         for (u32 j = 0; j < 4; j++) {
             const double x = matrix[4 * j];
             const double y = matrix[4 * j + 1];
@@ -2366,29 +2367,39 @@ public:
         }
         const u32 i = header.casters++;
         Scene::Caster& caster = casters[i];
-        std::memcpy(caster.world, reinterpret_cast<const void*>(world), MatrixBytes);
         caster.vertices = vertices;
         caster.stride = mesh->stride;
         caster.position = mesh->position;
-        caster.table = table;
+        const u32 first_index = mesh->first_index;
+#ifdef __ANDROID__
+        if (boxed && !alpha_tested && mesh->shadow_vertices != 0) {
+            caster.vertices = mesh->shadow_vertices;
+            caster.stride = mesh->shadow_stride;
+            caster.position = mesh->position & ~0xffu;
+        }
+#endif
         caster.texture = texture;
         caster.texcoord = mesh->texcoord;
         caster.alpha_reference = alpha_reference;
         caster.skin = skin.stream;
         caster.palette = skin.palette;
         caster.bones = skin.bones;
+        const Matrix model_to_world = Load<Matrix>(world);
         for (u32 c = 0; c < Scene::Cascades; c++) {
             if ((held >> c & 1) == 0) {
                 continue;
             }
+            const Matrix clip_from_model = Multiply(
+                model_to_world, caster_clips[c * Scene::CasterTables + table].view_projection);
+            std::memcpy(caster.clip_from_model[c], clip_from_model.data(), MatrixBytes);
             // The chunks outside a cascade that does not hold the whole caster are left out.
             if (chunked && (within >> c & 1) == 0 &&
                 AddCasterChunks(c, list, table, reinterpret_cast<const float*>(world), *mesh, first,
-                                count, i)) {
+                                count, i, first_index)) {
                 continue;
             }
             header.caster_indices[c] += count;
-            AddCasterCommand(c, list, mesh->first_index + first, count, i);
+            AddCasterCommand(c, list, first_index + first, count, i);
         }
     }
 
@@ -2404,11 +2415,11 @@ public:
     }
 
     // Writes the commands of a cascade for a caster whose mesh has chunks: its runs of chunks
-    // that are not wholly past one of the cascade's side planes, by CascadesHolding's test over
+    // that are not wholly past a tested cascade plane, by CascadesHolding's test over
     // the mesh's own positions. A chunk past a plane holds only triangles past it, which draw
     // nothing. False, with nothing written, when the world matrix is not affine.
     bool AddCasterChunks(u32 c, u32 list, u32 table, const float* world, const Meshes::Mesh& mesh,
-                         u32 first, u32 count, u32 caster) {
+                         u32 first, u32 count, u32 caster, u32 first_index) {
         constexpr double Rounding = 0x1p-16;
         constexpr u32 MaxRuns = 64;
         if (world[3] != 0.0f || world[7] != 0.0f || world[11] != 0.0f || world[15] != 1.0f) {
@@ -2424,7 +2435,7 @@ public:
                 magnitude[i] += std::abs(double{world[4 * k + i]}) * (std::abs(middle) + reach);
             }
         }
-        // Each side plane over the mesh's own positions, its normal's magnitudes, and the
+        // Each plane over the mesh's own positions, its normal's magnitudes, and the
         // rounding its value at a vertex can carry.
         struct Plane {
             std::array<double, 3> normal;
@@ -2520,7 +2531,7 @@ public:
             const u32 start = std::max(first, runs[run][0] * Meshes::ChunkIndices);
             const u32 end = std::min(first + count, runs[run][1] * Meshes::ChunkIndices);
             header.caster_indices[c] += end - start;
-            AddCasterCommand(c, list, mesh.first_index + start, end - start, caster);
+            AddCasterCommand(c, list, first_index + start, end - start, caster);
         }
         return true;
     }
@@ -2719,20 +2730,21 @@ private:
         return box;
     }
 
-    // A cascade's side planes for a caster table, over a world position (x, y, z, 1): x - w,
-    // -x - w, y - w and -y - w of its clip position, each above 0 outside the cascade. Then, for
-    // the x planes and for the y planes, the magnitudes of the matrix entries a plane takes.
+    // A cascade's side planes for a caster table, over a world position (x, y, z, 1):
+    // x - w, -x - w, y - w and -y - w, each above 0 outside the cascade. The sizes
+    // hold the magnitudes of the matrix entries used by the x and y planes.
     struct CasterClip {
+        Matrix view_projection;
         std::array<std::array<double, 4>, 4> planes;
         std::array<std::array<double, 4>, 2> sizes;
     };
 
     // The cascades of mask a caster can draw into, when its world matrix is affine and its
-    // positions before that matrix lie in box: not those with the whole box past one side plane.
+    // positions before that matrix lie in box: not those with the whole box past a tested plane.
     // Float arithmetic leaves the shader's clip position within 2^-20 of the sum of its terms'
     // magnitudes, the skinning's among them; a box counts as past a plane only by more than 16
-    // times that. The depth planes are not tested: the shader clamps the depth. within gets the
-    // cascades whose side planes hold the whole box.
+    // times that. The near plane is excluded because pancaking can move vertices onto it.
+    // within gets the cascades whose side planes hold the whole box.
     u32 CascadesHolding(u32 mask, u32 table, const float* world, const CasterBox& box,
                         u32& within) const {
         constexpr double Rounding = 0x1p-16;
@@ -3284,9 +3296,10 @@ void WriteShadows(VAddr view, u8* packet, Writer& writer) {
             if (matrix == 0) {
                 matrix = cascade + CascadeViewProjection;
             }
+            const Matrix view_projection = Load<Matrix>(matrix);
             std::memcpy(shadows->view_projection[c * Scene::CasterTables + table],
-                        reinterpret_cast<const void*>(matrix), MatrixBytes);
-            writer.SetCasterClip(c, table, reinterpret_cast<const float*>(matrix));
+                        view_projection.data(), MatrixBytes);
+            writer.SetCasterClip(c, table, view_projection);
         }
     }
     writer.SetCascades(mask);

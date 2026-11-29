@@ -11,6 +11,7 @@
 #include "core/libraries/ime/ime_ui.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
+#include "core/recompiled/recompiled.h"
 #include "core/tls.h"
 
 namespace Libraries::Ime {
@@ -257,7 +258,7 @@ public:
                 LOG_ERROR(Lib_Ime, "ImeHandler::Execute called with null IME callback");
                 return;
             }
-            callback(param.arg, event);
+            Core::Recompiled::Call(callback, param.arg, event);
         } else {
             OrbisImeKeyboardParam param = m_param.key;
             const OrbisImeEventHandler callback = use_param_handler ? param.handler : handler;
@@ -265,7 +266,7 @@ public:
                 LOG_ERROR(Lib_Ime, "ImeHandler::Execute called with null keyboard callback");
                 return;
             }
-            callback(param.arg, event);
+            Core::Recompiled::Call(callback, param.arg, event);
         }
     }
 

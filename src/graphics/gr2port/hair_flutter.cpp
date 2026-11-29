@@ -231,7 +231,7 @@ const void* SizeStub(Xbyak::CodeGenerator& c, const u8* next) {
     }
     c.vmovaps(xmm0, xmm1);
     c.mov(rdi, rbx);
-    c.mov(rax, reinterpret_cast<u64>(&FlutterSize));
+    c.mov(rax, reinterpret_cast<u64>(Hooks::HostTarget(&FlutterSize)));
     c.call(rax);
     c.vmovss(dword[rsp + 1 * VectorBytes], xmm0);
     for (u32 i = 0; i < VectorRegisters; i++) {
@@ -597,7 +597,7 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     c.vmovaps(xmm0, xword[rdi + 0x50]);
     c.jmp(code(DressGravityNext));
     const void* strand_wave = c.getCurr();
-    c.mov(rax, reinterpret_cast<u64>(&StrandWave));
+    c.mov(rax, reinterpret_cast<u64>(Hooks::HostTarget(&StrandWave)));
     c.call(rax);
     c.jmp(code(StrandWaveNext));
     const void* strand_drag = c.getCurr();
@@ -649,7 +649,7 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
     const void* strand_step = nullptr;
     if (Hooks::Replace(module_base, StrandEntry, c, capacity,
-                       reinterpret_cast<const void*>(&StrandStep),
+                       Hooks::HostTarget(&StrandStep),
                        &strand_step) != Hooks::Result::Hooked ||
         Hooks::Replace(module_base, StrandWaveCall, c, capacity, strand_wave) !=
             Hooks::Result::Hooked ||

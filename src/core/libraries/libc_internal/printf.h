@@ -411,10 +411,9 @@ static inline size_t _ftoa(out_fct_type out, char* buffer, size_t idx, size_t ma
 
 // internal vsnprintf
 static inline int _vsnprintf(out_fct_type out, char* buffer, const char* format,
-                             Common::VaList* va_list) {
+                             Common::VaList* va_list, size_t maxlen = static_cast<size_t>(-1)) {
     unsigned int flags, width, precision, n;
     size_t idx = 0U;
-    auto maxlen = static_cast<size_t>(-1);
 
     if (!buffer) {
         // use null output function

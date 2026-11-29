@@ -543,7 +543,7 @@ bool InstallFrameCounts(VAddr module_base, Xbyak::CodeGenerator& c, size_t capac
     Xbyak::Label hold;
     Xbyak::Label resume;
     c.push(rdi);
-    c.mov(rax, reinterpret_cast<u64>(&OnWait));
+    c.mov(rax, reinterpret_cast<u64>(Hooks::HostTarget(&OnWait)));
     c.call(rax);
     c.pop(rdi);
     c.test(eax, eax);
@@ -561,7 +561,7 @@ bool InstallFrameCounts(VAddr module_base, Xbyak::CodeGenerator& c, size_t capac
     c.test(byte[rip + code(WholeFrame)], 1);
     c.jz(hold);
     c.push(rdi);
-    c.mov(rax, reinterpret_cast<u64>(&OnCageResume));
+    c.mov(rax, reinterpret_cast<u64>(Hooks::HostTarget(&OnCageResume)));
     c.call(rax);
     c.pop(rdi);
     c.jmp(code(WaitContinuation));

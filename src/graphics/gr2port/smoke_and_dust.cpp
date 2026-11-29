@@ -59,7 +59,7 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
     const void* original = nullptr;
     if (!Hooks::Hooked(Hooks::Replace(module_base, Spawn, c, capacity,
-                                      reinterpret_cast<const void*>(&SpawnEffect), &original))) {
+                                      Hooks::HostTarget(&SpawnEffect), &original))) {
         LOG_ERROR(Render_Vulkan,
                   "GR2port: the effect spawn is not the expected code, so smoke and dust show");
         return false;

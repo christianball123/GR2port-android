@@ -21,6 +21,10 @@
 #include "graphics/gr2port/pipeline.h"
 #include "graphics/gr2port/upscaler.h"
 
+#ifdef GR2_ANDROID_TURNIP
+#include "android/app/turnip.h"
+#endif
+
 namespace Gr2Port {
 
 namespace {
@@ -45,7 +49,6 @@ constexpr std::array Needs10{
     Need<Features10>{"multiDrawIndirect", &Features10::multiDrawIndirect},
     Need<Features10>{"drawIndirectFirstInstance", &Features10::drawIndirectFirstInstance},
     Need<Features10>{"samplerAnisotropy", &Features10::samplerAnisotropy},
-    Need<Features10>{"textureCompressionBC", &Features10::textureCompressionBC},
     Need<Features10>{"shaderInt64", &Features10::shaderInt64},
 };
 constexpr std::array Needs11{
@@ -70,9 +73,7 @@ constexpr std::array Needs13{
     Need<Features13>{"synchronization2", &Features13::synchronization2},
     Need<Features13>{"dynamicRendering", &Features13::dynamicRendering},
 };
-// Push descriptors bind the buffers of the texture detile shaders.
-constexpr std::array NeededExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-                                      VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
+constexpr std::array NeededExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 
 template <typename Features, std::size_t Count>
 void Enable(Features& features, const std::array<Need<Features>, Count>& needs) {
@@ -136,21 +137,26 @@ bool HasValidation(const Device& d) {
     });
 }
 
-bool CreateInstance(Device& d) {
-    const auto get_proc =
-        reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
+bool CreateInstance(Device& d, PFN_vkGetInstanceProcAddr turnip) {
+    const auto get_proc = turnip ? turnip : reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+                                              SDL_Vulkan_GetVkGetInstanceProcAddr());
     if (get_proc == nullptr) {
         LOG_ERROR(Render_Vulkan, "GR2port: no Vulkan loader: {}", SDL_GetError());
         return false;
     }
     d.dispatch.init(get_proc);
-    Uint32 count = 0;
-    const char* const* surface_extensions = SDL_Vulkan_GetInstanceExtensions(&count);
-    if (surface_extensions == nullptr) {
-        LOG_ERROR(Render_Vulkan, "GR2port: no surface extensions: {}", SDL_GetError());
-        return false;
+    std::vector<const char*> extensions;
+    if (turnip) {
+        extensions = {VK_KHR_SURFACE_EXTENSION_NAME, "VK_KHR_android_surface"};
+    } else {
+        Uint32 count = 0;
+        const char* const* surface_extensions = SDL_Vulkan_GetInstanceExtensions(&count);
+        if (surface_extensions == nullptr) {
+            LOG_ERROR(Render_Vulkan, "GR2port: no surface extensions: {}", SDL_GetError());
+            return false;
+        }
+        extensions.assign(surface_extensions, surface_extensions + count);
     }
-    std::vector<const char*> extensions{surface_extensions, surface_extensions + count};
     // Surfaces offer HDR colour spaces with it.
     const auto [listed, instance_extensions] =
         vk::enumerateInstanceExtensionProperties(nullptr, d.dispatch);
@@ -192,6 +198,26 @@ bool CreateInstance(Device& d) {
     return true;
 }
 
+bool CreateWindowSurface(SDL_Window* window, Device& d, [[maybe_unused]] PFN_vkGetInstanceProcAddr turnip) {
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+#ifdef GR2_ANDROID_TURNIP
+    if (turnip) {
+        const auto result = Android::CreateSurface(window, d.instance, turnip, &surface);
+        if (result != VK_SUCCESS) {
+            LOG_ERROR(Render_Vulkan, "GR2port: no Turnip surface: {}",
+                      vk::to_string(static_cast<vk::Result>(result)));
+            return false;
+        }
+    } else
+#endif
+    if (!SDL_Vulkan_CreateSurface(window, d.instance, nullptr, &surface)) {
+        LOG_ERROR(Render_Vulkan, "GR2port: no surface: {}", SDL_GetError());
+        return false;
+    }
+    d.surface = surface;
+    return true;
+}
+
 std::optional<u32> PresentFamily(const Device& d, vk::PhysicalDevice gpu) {
     const auto families = gpu.getQueueFamilyProperties(d.dispatch);
     for (u32 i = 0; i < families.size(); i++) {
@@ -206,9 +232,11 @@ std::optional<u32> PresentFamily(const Device& d, vk::PhysicalDevice gpu) {
     return std::nullopt;
 }
 
-bool PickGpu(Device& d) {
+bool PickGpu(SDL_Window* window, Device& d, PFN_vkGetInstanceProcAddr turnip) {
     const auto [result, gpus] = d.instance.enumeratePhysicalDevices(d.dispatch);
     if (result != vk::Result::eSuccess) {
+        LOG_ERROR(Render_Vulkan, "GR2port: could not enumerate Vulkan GPUs: {}",
+                  vk::to_string(result));
         return false;
     }
     bool found = false;
@@ -221,13 +249,16 @@ bool PickGpu(Device& d) {
                      VK_API_VERSION_MINOR(properties.apiVersion));
             continue;
         }
+        if (const std::string missing = Missing(d, gpu); !missing.empty()) {
+            LOG_INFO(Render_Vulkan, "GR2port: {} lacks {}", name, missing);
+            continue;
+        }
+        if (!d.surface && !CreateWindowSurface(window, d, turnip)) {
+            return false;
+        }
         const std::optional<u32> family = PresentFamily(d, gpu);
         if (!family) {
             LOG_INFO(Render_Vulkan, "GR2port: {} cannot present to the window", name);
-            continue;
-        }
-        if (const std::string missing = Missing(d, gpu); !missing.empty()) {
-            LOG_INFO(Render_Vulkan, "GR2port: {} lacks {}", name, missing);
             continue;
         }
         const bool discrete = properties.deviceType == vk::PhysicalDeviceType::eDiscreteGpu;
@@ -239,6 +270,9 @@ bool PickGpu(Device& d) {
         if (discrete) {
             break;
         }
+    }
+    if (!found) {
+        LOG_ERROR(Render_Vulkan, "GR2port: no GPU has what the renderer needs");
     }
     return found;
 }
@@ -264,17 +298,11 @@ void ImageBarrier(const Device& device, vk::CommandBuffer cmd, vk::Image image,
 }
 
 bool CreateDevice(SDL_Window* window, Device& d) {
-    if (!CreateInstance(d)) {
-        return false;
-    }
-    VkSurfaceKHR surface = VK_NULL_HANDLE;
-    if (!SDL_Vulkan_CreateSurface(window, d.instance, nullptr, &surface)) {
-        LOG_ERROR(Render_Vulkan, "GR2port: no surface: {}", SDL_GetError());
-        return false;
-    }
-    d.surface = surface;
-    if (!PickGpu(d)) {
-        LOG_ERROR(Render_Vulkan, "GR2port: no GPU has what the renderer needs");
+    PFN_vkGetInstanceProcAddr turnip = nullptr;
+#ifdef GR2_ANDROID_TURNIP
+    turnip = Android::TurnipGetProcAddress();
+#endif
+    if (!CreateInstance(d, turnip) || !PickGpu(window, d, turnip)) {
         return false;
     }
 
@@ -290,9 +318,12 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     d.geometry_shaders = supported.geometryShader != VK_FALSE;
     d.tessellation_shaders = supported.tessellationShader != VK_FALSE;
     d.storage_extended_formats = supported.shaderStorageImageExtendedFormats != VK_FALSE;
+    d.texture_compression_bc = supported.textureCompressionBC != VK_FALSE &&
+                               std::getenv("GR2PORT_DECODE_BC") == nullptr;
     features.features.geometryShader = d.geometry_shaders;
     features.features.tessellationShader = d.tessellation_shaders;
     features.features.shaderStorageImageExtendedFormats = d.storage_extended_formats;
+    features.features.textureCompressionBC = d.texture_compression_bc;
     const std::array<float, 2> priorities{1.0f, 1.0f};
     // The catcher asks a stuck GPU for a small job through a second queue, when there is one.
     const bool probe =
@@ -313,7 +344,12 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     };
     for (const vk::ExtensionProperties& extension : available) {
         const std::string_view name{extension.extensionName.data()};
-        if (name == VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) {
+        if (name == VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME) {
+            if (std::getenv("GR2PORT_NO_PUSH_DESCRIPTORS") == nullptr) {
+                d.push_descriptors = true;
+                extensions.push_back(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+            }
+        } else if (name == VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) {
             d.memory_budget = true;
             extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
         } else if (name == VK_EXT_HDR_METADATA_EXTENSION_NAME) {
@@ -350,6 +386,10 @@ bool CreateDevice(SDL_Window* window, Device& d) {
             }
         }
     }
+    LOG_INFO(Render_Vulkan, "GR2port: texture detile and HDR descriptors: {}",
+             d.push_descriptors ? "push" : "allocated sets");
+    LOG_INFO(Render_Vulkan, "GR2port: BC textures: {}",
+             d.texture_compression_bc ? "native" : "CPU decoded");
     if (d.dynamic_blend) {
         blend_features.pNext = features.pNext;
         features.pNext = &blend_features;

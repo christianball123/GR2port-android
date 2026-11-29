@@ -240,7 +240,7 @@ void Install(VAddr module_base) {
         using namespace Xbyak::util;
         const auto clear = [&](VAddr next) {
             const void* stub = c.getCurr();
-            c.mov(rax, reinterpret_cast<u64>(&ParticleCapture::ClearTable));
+            c.mov(rax, reinterpret_cast<u64>(Hooks::HostTarget(&ParticleCapture::ClearTable)));
             c.call(rax);
             c.jmp(Hooks::Code(module_base, next));
             return stub;

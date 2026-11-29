@@ -312,7 +312,7 @@ public:
 
 static constexpr u32 MAX_ORBIS_SEMAPHORES = std::numeric_limits<u16>::max();
 
-using OrbisKernelSema = Common::SlotId;
+using OrbisKernelSema = u32;
 
 static Common::SlotVector<OrbisSem> orbis_sems;
 
@@ -322,7 +322,7 @@ s32 PS4_SYSV_ABI sceKernelCreateSema(OrbisKernelSema* sem, const char* pName, u3
         LOG_ERROR(Lib_Kernel, "Semaphore creation parameters are invalid!");
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    *sem = orbis_sems.Insert(initCount, maxCount, pName, attr == 1);
+    *sem = orbis_sems.Insert(initCount, maxCount, pName, attr == 1).index;
     return ORBIS_OK;
 }
 

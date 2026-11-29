@@ -8,7 +8,9 @@
 #include <cstring>
 #include <mutex>
 #include <span>
+#include <string>
 #include <vector>
+#include <fmt/format.h>
 
 #include "common/logging/log.h"
 #include "graphics/gr2port/catcher_counts.h"
@@ -59,6 +61,7 @@
 #include "graphics/gr2port/shaders/particle_gem_frag.h"
 #include "graphics/gr2port/shaders/particle_gem_shadow_vert.h"
 #include "graphics/gr2port/shaders/particle_gem_vert.h"
+#include "graphics/gr2port/shaders/particle_half_composite_frag.h"
 #include "graphics/gr2port/shaders/particle_half_frag.h"
 #include "graphics/gr2port/shaders/particle_mesh_shadow_frag.h"
 #include "graphics/gr2port/shaders/particle_step_comp.h"
@@ -129,6 +132,21 @@ constexpr u32 ProgramCount = static_cast<u32>(Scene::ParticleProgram::Count);
 constexpr u32 ShapeCount = static_cast<u32>(Scene::ParticleShape::Count);
 constexpr u32 FogFirstProgram = static_cast<u32>(Scene::ParticleProgram::Fog);
 constexpr u32 FogEndProgram = static_cast<u32>(Scene::ParticleProgram::Distortion);
+struct DrawProfile {
+    u64 groups{};
+    u64 half_runs{};
+    u64 full_runs{};
+    u64 full_segments{};
+    u64 depth_copies{};
+    u64 downsamples{};
+    u64 composites{};
+    u64 merged_composites{};
+    u64 scene_copies{};
+    std::array<u64, Scene::ParticleEffectPipeline + 1> half_draws{};
+    std::array<u64, Scene::ParticleEffectPipeline + 1> full_draws{};
+};
+bool g_profile_draws = false;
+DrawProfile g_draw_profile;
 // The passes with programs, in the game's order: before it copies the scene, those that read the
 // copy, and after them. The fog's low path (LW) draws its passes before the fog, the opaque one
 // with the opaque draws and the others after TransparentBg; the high path (HW) after the fog.
@@ -315,11 +333,9 @@ bool g_half = false;
 bool g_distortion = true;
 std::array<Pipeline, ShapeCount * ProgramCount> g_half_draws;
 Pipeline g_half_effect;
-// The particle_half program's two passes, chosen by its push constant.
-constexpr u32 HalfDownsample = 0;
-constexpr u32 HalfComposite = 1;
 Pipeline g_half_downsample;
 Pipeline g_half_composite;
+Pipeline g_half_composite_depth;
 vk::DescriptorSetLayout g_half_layout;
 vk::DescriptorPool g_half_pool;
 // As g_draw_set, with the half depth; and the scene's depth and the half colour for the passes.
@@ -378,6 +394,7 @@ void Build() {
     const auto start = std::chrono::steady_clock::now();
     const Device& d = *g_device;
     PipelineBatch batch{d};
+    const bool turnip = d.driver_id == vk::DriverId::eMesaTurnip;
     const std::array compute_sets{g_compute_layout};
     const std::array draw_sets{Textures::SetLayout(), g_draw_layout};
     batch.Add(g_update, GPU_OBJECT_UPDATE_COMP, sizeof(UpdatePush), compute_sets);
@@ -535,17 +552,21 @@ void Build() {
                                          .depth = g_depth_format,
                                          .depth_test = true,
                                          .depth_compare = vk::CompareOp::eAlways,
-                                         .push_constant_bytes = sizeof(u32),
                                          .set_layouts = half_sets,
                                      });
-        batch.Add(g_half_composite, {
-                                        .vertex = FULLSCREEN_VERT,
-                                        .fragment = PARTICLE_HALF_FRAG,
-                                        .color = g_scene_format,
-                                        .blend = &Composite,
-                                        .push_constant_bytes = sizeof(u32),
-                                        .set_layouts = half_sets,
-                                    });
+        GraphicsPipelineInfo composite{
+            .vertex = FULLSCREEN_VERT,
+            .fragment = PARTICLE_HALF_COMPOSITE_FRAG,
+            .color = g_scene_format,
+            .blend = &Composite,
+            .set_layouts = half_sets,
+        };
+        batch.Add(g_half_composite, composite);
+        if (turnip) {
+            composite.depth = g_depth_format;
+            composite.depth_write = false;
+            batch.Add(g_half_composite_depth, composite);
+        }
     }
     for (u32 program = 0; program < SelfTranslucentPrograms; program++) {
         for (u32 tested = 0; tested < 2; tested++) {
@@ -1209,7 +1230,7 @@ void WriteCombinedImage(vk::DescriptorSet set, vk::ImageView view, vk::ImageLayo
 }
 
 // Runs one of particle_half's passes at extent, inside a rendering.
-void DrawHalfPass(vk::CommandBuffer cmd, const Pipeline& pipeline, vk::DescriptorSet set, u32 pass,
+void DrawHalfPass(vk::CommandBuffer cmd, const Pipeline& pipeline, vk::DescriptorSet set,
                   vk::Extent2D extent) {
     const auto& dl = g_device->dispatch;
     const vk::Viewport viewport{
@@ -1221,8 +1242,6 @@ void DrawHalfPass(vk::CommandBuffer cmd, const Pipeline& pipeline, vk::Descripto
     cmd.setScissor(0, vk::Rect2D{{0, 0}, extent}, dl);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline.pipeline, dl);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipeline.layout, 0, set, {}, dl);
-    cmd.pushConstants(pipeline.layout, vk::ShaderStageFlagBits::eAllGraphics, 0, sizeof(pass),
-                      &pass, dl);
     cmd.draw(3, 1, 0, 0, dl);
 }
 
@@ -1266,7 +1285,7 @@ void DownsampleDepth(vk::CommandBuffer cmd, const Image& depth, bool attached) {
     const vk::Extent2D extent = g_half_depth.extent;
     cmd.beginRendering(
         {.renderArea = {{0, 0}, extent}, .layerCount = 1, .pDepthAttachment = &target}, dl);
-    DrawHalfPass(cmd, g_half_downsample, g_downsample_set, HalfDownsample, extent);
+    DrawHalfPass(cmd, g_half_downsample, g_downsample_set, extent);
     cmd.endRendering(dl);
     const std::array<vk::ImageMemoryBarrier2, 2> after{{
         {.srcStageMask = Tests,
@@ -1338,8 +1357,7 @@ void BeginHalf(vk::CommandBuffer cmd, vk::Extent2D extent) {
     cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
 }
 
-// Outside rendering, after the half target's rendering: blends the target over the scene.
-void CompositeHalf(vk::CommandBuffer cmd, vk::ImageView scene, vk::Extent2D extent) {
+void PrepareHalfComposite(vk::CommandBuffer cmd) {
     const auto& dl = g_device->dispatch;
     constexpr auto Output = vk::PipelineStageFlagBits2::eColorAttachmentOutput;
     const vk::ImageMemoryBarrier2 to_read{
@@ -1364,6 +1382,12 @@ void CompositeHalf(vk::CommandBuffer cmd, vk::ImageView scene, vk::Extent2D exte
                           .imageMemoryBarrierCount = 1,
                           .pImageMemoryBarriers = &to_read},
                          dl);
+}
+
+// Outside rendering, after the half target's rendering: blends the target over the scene.
+void CompositeHalf(vk::CommandBuffer cmd, vk::ImageView scene, vk::Extent2D extent) {
+    const auto& dl = g_device->dispatch;
+    PrepareHalfComposite(cmd);
     const vk::RenderingAttachmentInfo color{
         .imageView = scene,
         .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
@@ -1375,7 +1399,7 @@ void CompositeHalf(vk::CommandBuffer cmd, vk::ImageView scene, vk::Extent2D exte
                         .colorAttachmentCount = 1,
                         .pColorAttachments = &color},
                        dl);
-    DrawHalfPass(cmd, g_half_composite, g_composite_set, HalfComposite, extent);
+    DrawHalfPass(cmd, g_half_composite, g_composite_set, extent);
     cmd.endRendering(dl);
 }
 
@@ -1395,6 +1419,8 @@ void QueueCurve(u32 destination, u32 columns, VAddr texels, u32 pitch) {
 }
 
 bool Start(const Device& device, Memory& memory, vk::Format scene_format, vk::Format depth_format) {
+    g_profile_draws = Settings::Get().graphics.pass_times;
+    g_draw_profile = {};
     g_device = &device;
     g_memory = &memory;
     g_scene_format = scene_format;
@@ -1984,6 +2010,10 @@ bool HasDraws(const Scene::Header& header, const u8* packet, Group group) {
 void RecordDraws(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet, u64 address,
                  vk::Buffer buffer, u64 offset, vk::ImageView scene, const Image& depth,
                  vk::Extent2D extent, Group group) {
+    const bool profile = g_profile_draws && group == Group::AfterFog;
+    if (profile) {
+        ++g_draw_profile.groups;
+    }
     const Scene::ParticleHeader& frame = header.particles;
     if (!g_ready.load(std::memory_order_acquire) || !g_pool_ready || !g_depth_copy_ready ||
         frame.runs == frame.shadow_runs + frame.surface_runs) {
@@ -2003,6 +2033,9 @@ void RecordDraws(vk::CommandBuffer cmd, const Scene::Header& header, const u8* p
             return run.write != 0 && run.tested != 0 && is_forward(run.mode);
         });
     if (writes_depth) {
+        if (profile) {
+            ++g_draw_profile.depth_copies;
+        }
         CopyDepth(cmd, depth, extent);
     }
     const vk::DescriptorSet set = writes_depth ? g_copy_set : g_draw_set;
@@ -2013,11 +2046,19 @@ void RecordDraws(vk::CommandBuffer cmd, const Scene::Header& header, const u8* p
     bool half_begun = false;
     // The half depth is made before the first half draw, and again after a draw writes the depth.
     bool half_depth_stale = true;
-    const auto composite_half = [&] {
+    const auto composite_half = [&](bool merge = false) {
         if (half_begun) {
             cmd.endRendering(dl);
             half_begun = false;
-            CompositeHalf(cmd, scene, extent);
+            if (merge) {
+                PrepareHalfComposite(cmd);
+            } else {
+                CompositeHalf(cmd, scene, extent);
+            }
+            if (profile) {
+                ++g_draw_profile.composites;
+                g_draw_profile.merged_composites += merge;
+            }
             bound = ~0u;
         }
     };
@@ -2028,6 +2069,15 @@ void RecordDraws(vk::CommandBuffer cmd, const Scene::Header& header, const u8* p
         }
         const bool depth_write = run.write != 0 && run.tested != 0;
         const bool to_half = half && !depth_write;
+        if (profile) {
+            if (to_half) {
+                ++g_draw_profile.half_runs;
+                g_draw_profile.half_draws[run.pipeline] += run.count;
+            } else {
+                ++g_draw_profile.full_runs;
+                g_draw_profile.full_draws[run.pipeline] += run.count;
+            }
+        }
         if (to_half && !half_begun) {
             if (begun) {
                 cmd.endRendering(dl);
@@ -2036,17 +2086,24 @@ void RecordDraws(vk::CommandBuffer cmd, const Scene::Header& header, const u8* p
             if (half_depth_stale) {
                 half_depth_stale = false;
                 DownsampleDepth(cmd, depth, writes_depth);
+                if (profile) {
+                    ++g_draw_profile.downsamples;
+                }
             }
             half_begun = true;
             BeginHalf(cmd, extent);
             bound = ~0u;
         }
+        const bool merge_composite = !to_half && half_begun && g_half_composite_depth.pipeline;
         if (!to_half) {
-            composite_half();
+            composite_half(merge_composite);
             half_depth_stale = half_depth_stale || depth_write;
         }
         if (!to_half && !begun) {
             begun = true;
+            if (profile) {
+                ++g_draw_profile.full_segments;
+            }
             const vk::MemoryBarrier2 colors{
                 .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
                 .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
@@ -2054,7 +2111,9 @@ void RecordDraws(vk::CommandBuffer cmd, const Scene::Header& header, const u8* p
                 .dstAccessMask = vk::AccessFlagBits2::eColorAttachmentRead |
                                  vk::AccessFlagBits2::eColorAttachmentWrite,
             };
-            cmd.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &colors}, dl);
+            if (!merge_composite) {
+                cmd.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &colors}, dl);
+            }
             const vk::RenderingAttachmentInfo color{
                 .imageView = scene,
                 .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
@@ -2075,6 +2134,9 @@ void RecordDraws(vk::CommandBuffer cmd, const Scene::Header& header, const u8* p
                                 .pColorAttachments = &color,
                                 .pDepthAttachment = &depth_attachment},
                                dl);
+            if (merge_composite) {
+                DrawHalfPass(cmd, g_half_composite_depth, g_composite_set, extent);
+            }
             // A negative height keeps the game's y-up clip space.
             const vk::Viewport viewport = Upscaler::SceneViewport(extent);
             cmd.setViewport(0, viewport, dl);
@@ -2131,6 +2193,9 @@ void RecordDraws(vk::CommandBuffer cmd, const Scene::Header& header, const u8* p
         }
         composite_half();
         CopyScene(cmd, extent);
+        if (profile) {
+            ++g_draw_profile.scene_copies;
+        }
     }
     draw_modes(modes.of_copy);
     draw_modes(modes.after_copy);
@@ -2154,6 +2219,25 @@ void RecordDraws(vk::CommandBuffer cmd, const Scene::Header& header, const u8* p
         };
         cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &to_read}, dl);
     }
+}
+
+void ReportDrawProfile() {
+    if (!g_profile_draws || g_draw_profile.groups == 0) {
+        return;
+    }
+    const DrawProfile& p = g_draw_profile;
+    std::string pipelines;
+    for (u32 i = 0; i < p.half_draws.size(); ++i) {
+        if (p.half_draws[i] || p.full_draws[i]) {
+            pipelines += fmt::format(" {}:{}/{}", i, p.half_draws[i], p.full_draws[i]);
+        }
+    }
+    LOG_INFO(Render_Vulkan,
+             "GR2port after-fog particles: {} groups, {} half runs, {} full runs, {} full segments, "
+             "{} depth copies, {} downsamples, {} composites ({} merged), {} scene copies; pipeline half/full draws:{}",
+             p.groups, p.half_runs, p.full_runs, p.full_segments, p.depth_copies, p.downsamples,
+             p.composites, p.merged_composites, p.scene_copies, pipelines);
+    g_draw_profile = {};
 }
 
 } // namespace Gr2Port::Particles

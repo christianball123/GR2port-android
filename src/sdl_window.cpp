@@ -20,6 +20,9 @@
 #include "core/devtools/layer.h"
 #include "core/emulator_settings.h"
 #include "core/game_check/arrival_hang.h"
+#ifdef __ANDROID__
+#include "core/libraries/audio/audioout_backend.h"
+#endif
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/pad/pad.h"
 #include "core/libraries/system/userservice.h"
@@ -100,6 +103,9 @@ WindowSDL::WindowSDL(Input::GameControllers* controllers_) : controllers{*contro
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         UNREACHABLE_MSG("Failed to initialize SDL video subsystem: {}", SDL_GetError());
     }
+#ifdef __ANDROID__
+    Libraries::AudioOut::SDLAudioOut::WatchAndroidLifecycle();
+#endif
     // On macOS, the future Intel compatibility environment does not include camera frameworks.
     // Just skip initializing it entirely, no point in splitting old vs new OS versions here.
 #ifndef __APPLE__

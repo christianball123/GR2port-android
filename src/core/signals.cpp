@@ -16,6 +16,10 @@
 #include "core/signals.h"
 
 #include "graphics/gr2port/fault_report.h"
+#ifdef GR2_ANDROID_FEX
+#include <android/log.h>
+#include "guest/fex_signals.h"
+#endif
 
 #ifdef _WIN32
 #include <csignal>
@@ -275,7 +279,7 @@ static s32 NativeSiCodeToGuest(s32 sig, s32 code) {
     }
 }
 
-#if defined(__linux__) && defined(ARCH_X86_64)
+#if (defined(__linux__) && defined(ARCH_X86_64)) || defined(GR2_ANDROID_FEX)
 // The module of a host address and the address's offset in it, for reports.
 static const char* HostModule(u64 address, u64* offset) {
     Dl_info module{};
@@ -313,6 +317,17 @@ static void ReportRecompiledFault(void* raw_context, void* address, bool is_exec
                  static_cast<unsigned long long>(offset), what, address,
                  static_cast<unsigned long long>(Recompiled::ImportReturn()));
     std::fflush(stderr);
+#elif defined(GR2_ANDROID_FEX)
+    const auto& machine = reinterpret_cast<const ucontext_t*>(raw_context)->uc_mcontext;
+    const u64 host = is_exec ? machine.regs[30] : machine.pc;
+    u64 offset = 0;
+    const char* name = HostModule(host, &offset);
+    __android_log_print(ANDROID_LOG_ERROR, "GR2portFex",
+                        "Host PC %#llx, LR %#llx (%s + %#llx), fault %p, guest import return %#llx",
+                        static_cast<unsigned long long>(machine.pc),
+                        static_cast<unsigned long long>(machine.regs[30]), name,
+                        static_cast<unsigned long long>(offset), address,
+                        static_cast<unsigned long long>(Recompiled::ImportReturn()));
 #else
     (void)raw_context;
     (void)address;
@@ -321,23 +336,35 @@ static void ReportRecompiledFault(void* raw_context, void* address, bool is_exec
 }
 
 void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
+#ifdef GR2_ANDROID_FEX
+    if (AndroidGuest::HandleCallRetStackFault(sig, info, raw_context) ||
+        AndroidGuest::HandleUnalignedAccess(sig, info, raw_context)) {
+        return;
+    }
+#endif
     using namespace Libraries::Kernel;
     auto* thread = g_curthread;
     const auto* signals = Signals::Instance();
 
     auto* code_address = Common::GetRip(raw_context);
 
+#ifdef ARCH_X86_64
     Ucontext context{info, reinterpret_cast<ucontext_t*>(raw_context)};
+    Ucontext* context_p = raw_context ? &context : nullptr;
+#else
+    // A translated guest's registers must come from its CPU backend, not the host signal frame.
+    Ucontext* context_p = nullptr;
+#endif
     Siginfo guest_info{};
     if (info) {
         guest_info = *reinterpret_cast<Siginfo*>(info);
         guest_info._si_signo = sig == SIGUSR1 ? 0 : NativeToOrbisSignal(info->si_signo);
         guest_info._si_errno = NativeToPosixErrno(info->si_errno);
         guest_info._si_code = NativeSiCodeToGuest(sig, info->si_code);
-        guest_info._si_addr = (void*)context.uc_mcontext.mc_rip;
+        guest_info._si_addr = context_p ? reinterpret_cast<void*>(context_p->uc_mcontext.mc_rip)
+                                        : info->si_addr;
     }
     Siginfo* info_p = info ? &guest_info : nullptr;
-    Ucontext* context_p = raw_context ? &context : nullptr;
 
     switch (sig) {
     case SIGSEGV:
@@ -353,7 +380,8 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
             sigemptyset(&guest_signal);
             sigaddset(&guest_signal, SIGUSR1);
             pthread_sigmask(SIG_UNBLOCK, &guest_signal, nullptr);
-            if (thread && thread->DispatchSignal(NativeToOrbisSignal(sig), info_p, context_p)) {
+            if (context_p && thread &&
+                thread->DispatchSignal(NativeToOrbisSignal(sig), info_p, context_p)) {
                 return;
             }
             UNREACHABLE_MSG("Unhandled access violation at code address {}: {} address {}",
@@ -373,15 +401,16 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
     case SIGTRAP:
     case SIGABRT:
     case SIGSYS: {
-        if (thread && thread->DispatchSignal(NativeToOrbisSignal(sig), info_p, context_p)) {
+        if (context_p && thread &&
+            thread->DispatchSignal(NativeToOrbisSignal(sig), info_p, context_p)) {
             return;
         }
 
         UNREACHABLE_MSG("Unhandled signal {} at code address {}", sig, fmt::ptr(code_address));
     }
     case SIGSLEEP: {
-        if (thread) {
-            thread->suspended_context = context.uc_mcontext;
+        if (thread && context_p) {
+            thread->suspended_context = context_p->uc_mcontext;
             thread->is_suspended_in_signal = true;
         }
         // Sleep thread until signal is received again
@@ -395,7 +424,7 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
         break;
     }
     case SIGUSR1:
-        if (thread) {
+        if (thread && context_p) {
             thread->DispatchPendingSignals(info_p, context_p);
         }
         break;
@@ -422,10 +451,14 @@ SignalDispatch::SignalDispatch() {
     struct sigaction fault_action = action;
     sigaddset(&fault_action.sa_mask, SIGUSR1);
 
+    // Android's native abort handler writes a tombstone for fatal host errors.
+#ifndef GR2_ANDROID_FEX
+    ASSERT_MSG(sigaction(SIGABRT, &action, nullptr) == 0, "Failed to register SIGABRT handler.");
+#endif
     ASSERT_MSG(
         sigaction(SIGSEGV, &fault_action, nullptr) == 0 &&
             sigaction(SIGBUS, &fault_action, nullptr) == 0 &&
-            sigaction(SIGILL, &action, nullptr) == 0 && sigaction(SIGABRT, &action, nullptr) == 0 &&
+            sigaction(SIGILL, &action, nullptr) == 0 &&
             sigaction(SIGTRAP, &action, nullptr) == 0 && sigaction(SIGSYS, &action, nullptr) == 0 &&
             sigaction(SIGUSR1, &action, nullptr) == 0 && sigaction(SIGFPE, &action, nullptr) == 0 &&
             sigaction(SIGSLEEP, &action, nullptr) == 0,
@@ -450,7 +483,10 @@ void SignalDispatch::RemoveHandlers() {
     if (!(sigaction(SIGSEGV, &action, nullptr) == 0 && sigaction(SIGBUS, &action, nullptr) == 0 &&
           sigaction(SIGILL, &action, nullptr) == 0 && sigaction(SIGFPE, &action, nullptr) == 0 &&
           sigaction(SIGTRAP, &action, nullptr) == 0 && sigaction(SIGSYS, &action, nullptr) == 0 &&
-          sigaction(SIGUSR1, &action, nullptr) == 0 && sigaction(SIGABRT, &action, nullptr) == 0 &&
+          sigaction(SIGUSR1, &action, nullptr) == 0 &&
+#ifndef GR2_ANDROID_FEX
+          sigaction(SIGABRT, &action, nullptr) == 0 &&
+#endif
           sigaction(SIGSLEEP, &action, nullptr) == 0)) {
         LOG_CRITICAL(Core, "Failed to remove signal handlers.");
         std::quick_exit(1);

@@ -26,6 +26,25 @@ s32 PS4_SYSV_ABI internal_snprintf(char* s, u64 n, VA_ARGS) {
     return snprintf_ctx(s, n, &ctx);
 }
 
+#ifdef GR2_ANDROID_FEX
+static void GuestSnprintf(const void*, Core::Recompiled::GuestRegisters& registers,
+                          std::span<const u64> stack) {
+    Common::VaRegSave saved;
+    std::memcpy(saved.gp, registers.gpr, sizeof(saved.gp));
+    std::memcpy(saved.fp, registers.xmm, sizeof(saved.fp));
+    Common::VaList args{
+        .gp_offset = 3 * sizeof(u64),
+        .fp_offset = offsetof(Common::VaRegSave, fp),
+        .overflow_arg_area = const_cast<u64*>(stack.data()),
+        .reg_save_area = &saved,
+    };
+    const auto result = _vsnprintf(_out_buffer, reinterpret_cast<char*>(registers.gpr[0]),
+                                   reinterpret_cast<const char*>(registers.gpr[2]), &args,
+                                   registers.gpr[1]);
+    registers.out_gpr[0] = static_cast<u64>(result);
+}
+#endif
+
 std::map<s32, OrbisFILE*> g_files{};
 // Constants for tracking accurate file indexes.
 // Since the file struct is exposed to the application, accuracy is important.
@@ -465,7 +484,14 @@ s32 PS4_SYSV_ABI internal_fclose(OrbisFILE* file) {
 }
 
 void RegisterlibSceLibcInternalIo(Core::Loader::SymbolsResolver* sym) {
+#ifdef GR2_ANDROID_FEX
+    constexpr char SnprintfNid[] = "eLdDw6l0-bU";
+    LinkSymbolImpl(sym, SnprintfNid, "libSceLibcInternal", 1, "libSceLibcInternal",
+                   Core::AndroidGuest::RegisterImport(&GuestSnprintf, "snprintf"),
+                   Core::Loader::SymbolType::Function);
+#else
     LIB_FUNCTION("eLdDw6l0-bU", "libSceLibcInternal", 1, "libSceLibcInternal", internal_snprintf);
+#endif
     LIB_FUNCTION("xGT4Mc55ViQ", "libSceLibcInternal", 1, "libSceLibcInternal", internal__Fofind);
     LIB_FUNCTION("dREVnZkAKRE", "libSceLibcInternal", 1, "libSceLibcInternal", internal__Foprep);
     LIB_FUNCTION("sQL8D-jio7U", "libSceLibcInternal", 1, "libSceLibcInternal", internal__Fopen);

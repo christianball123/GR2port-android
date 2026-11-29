@@ -26,10 +26,8 @@ vec3 LoadPosition(uint64_t vertices, uint stride, uint position) {
     return uintBitsToFloat(uvec3(words.words[0], words.words[1], words.words[2]));
 }
 
-// A skinned position: the blend of four bones by their weights, in the order of operations of the
-// game's vertex programs. The skin stream holds four RGBA16 FLOAT weights, then four RGBA16 SINT
-// bone indices.
-vec3 SkinPosition(vec3 p, uint64_t skin, uint64_t palette, uint bones) {
+// The three affine rows shared by a vertex's position, normal and tangent.
+mat3x4 SkinRows(uint64_t skin, uint64_t palette, uint bones) {
     Words words = Words(skin + uint(gl_VertexIndex) * 16u);
     const vec2 w01 = unpackHalf2x16(words.words[0]);
     const vec2 w23 = unpackHalf2x16(words.words[1]);
@@ -38,15 +36,31 @@ vec3 SkinPosition(vec3 p, uint64_t skin, uint64_t palette, uint bones) {
     const int b2 = bitfieldExtract(int(words.words[3]), 0, 16);
     const int b3 = bitfieldExtract(int(words.words[3]), 16, 16);
     Rows rows = Rows(palette);
-    vec3 skinned;
+    mat3x4 blend;
     for (uint r = 0u; r < 3u; r++) {
-        const vec4 row =
+        blend[r] =
             ((BoneRow(rows, bones, b0, r) * w01.x + BoneRow(rows, bones, b1, r) * w01.y) +
              BoneRow(rows, bones, b2, r) * w23.x) +
             BoneRow(rows, bones, b3, r) * w23.y;
+    }
+    return blend;
+}
+
+vec3 SkinnedPosition(vec3 p, mat3x4 blend) {
+    vec3 skinned;
+    for (uint r = 0u; r < 3u; r++) {
+        const vec4 row = blend[r];
         skinned[r] = ((row.w + row.x * p.x) + row.y * p.y) + row.z * p.z;
     }
     return skinned;
+}
+
+vec3 SkinPosition(vec3 p, uint64_t skin, uint64_t palette, uint bones) {
+    return SkinnedPosition(p, SkinRows(skin, palette, bones));
+}
+
+vec3 SkinnedDirection(vec3 d, mat3x4 blend) {
+    return vec3(dot(blend[0].xyz, d), dot(blend[1].xyz, d), dot(blend[2].xyz, d));
 }
 
 vec2 LoadTexcoord(uint64_t vertices, uint stride, uint element) {
@@ -90,19 +104,5 @@ vec4 LoadVertexColor(uint64_t vertices, uint stride, uint element) {
 // A skinned direction: as SkinPosition, without the translation. It keeps the bones' scale, which
 // the game's vertex programs normalise away after the view matrix.
 vec3 SkinDirection(vec3 d, uint64_t skin, uint64_t palette, uint bones) {
-    Words words = Words(skin + uint(gl_VertexIndex) * 16u);
-    const vec2 w01 = unpackHalf2x16(words.words[0]);
-    const vec2 w23 = unpackHalf2x16(words.words[1]);
-    const int b0 = bitfieldExtract(int(words.words[2]), 0, 16);
-    const int b1 = bitfieldExtract(int(words.words[2]), 16, 16);
-    const int b2 = bitfieldExtract(int(words.words[3]), 0, 16);
-    const int b3 = bitfieldExtract(int(words.words[3]), 16, 16);
-    Rows rows = Rows(palette);
-    vec3 turned;
-    for (uint r = 0u; r < 3u; r++) {
-        const vec4 row = BoneRow(rows, bones, b0, r) * w01.x + BoneRow(rows, bones, b1, r) * w01.y +
-                         BoneRow(rows, bones, b2, r) * w23.x + BoneRow(rows, bones, b3, r) * w23.y;
-        turned[r] = dot(row.xyz, d);
-    }
-    return turned;
+    return SkinnedDirection(d, SkinRows(skin, palette, bones));
 }

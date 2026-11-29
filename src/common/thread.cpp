@@ -298,18 +298,21 @@ AccurateTimer::AccurateTimer(std::chrono::nanoseconds target_interval)
     : target_interval(target_interval) {}
 
 void AccurateTimer::Start() {
-    const auto begin_sleep = std::chrono::high_resolution_clock::now();
+    const auto begin_sleep = std::chrono::steady_clock::now();
+    if (end_time != std::chrono::steady_clock::time_point{}) {
+        total_wait -= std::chrono::duration_cast<std::chrono::nanoseconds>(begin_sleep - end_time);
+    }
     if (total_wait.count() > 0) {
         AccurateSleep(total_wait, nullptr, false);
     }
-    start_time = std::chrono::high_resolution_clock::now();
+    start_time = std::chrono::steady_clock::now();
     total_wait -= std::chrono::duration_cast<std::chrono::nanoseconds>(start_time - begin_sleep);
 }
 
 void AccurateTimer::End() {
-    auto now = std::chrono::high_resolution_clock::now();
+    end_time = std::chrono::steady_clock::now();
     total_wait +=
-        target_interval - std::chrono::duration_cast<std::chrono::nanoseconds>(now - start_time);
+        target_interval - std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time);
 }
 
 std::string GetCurrentThreadName() {
@@ -424,11 +427,18 @@ bool SetCurrentThreadAffinityMask(u64 mask) {
             CPU_SET(cpu, &set);
         }
     }
+#ifdef __ANDROID__
+    if (sched_setaffinity(0, sizeof(set), &set) != 0) {
+        LOG_WARNING(Common, "sched_setaffinity({:#x}) failed: errno={}", mask, errno);
+        return false;
+    }
+#else
     const int rc = pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
     if (rc != 0) {
         LOG_WARNING(Common, "pthread_setaffinity_np({:#x}) failed: errno={}", mask, rc);
         return false;
     }
+#endif
     return true;
 #else
     return false;

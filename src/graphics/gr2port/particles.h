@@ -83,4 +83,6 @@ void RecordDraws(vk::CommandBuffer cmd, const Scene::Header& header, const u8* p
                  vk::Buffer buffer, u64 offset, vk::ImageView scene, const Image& depth,
                  vk::Extent2D extent, Group group);
 
+void ReportDrawProfile();
+
 } // namespace Gr2Port::Particles

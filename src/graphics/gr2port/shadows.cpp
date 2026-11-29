@@ -37,7 +37,6 @@ constexpr float SlopeScale = 1.0f / 16.0f;
 
 struct PushConstants {
     u64 casters;
-    u64 shadows;
     u32 cascade;
     u32 padding;
 };
@@ -277,7 +276,6 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet
                    vk::AccessFlagBits2::eDepthStencilAttachmentWrite);
     PushConstants push{
         .casters = address + Scene::CastersOffset(),
-        .shadows = address + Scene::ShadowsOffset,
     };
     for (u32 c = 0; c < Scene::Cascades; c++) {
         const u32 size = MapSize(c);

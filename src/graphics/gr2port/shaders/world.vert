@@ -37,8 +37,8 @@ void main() {
         return;
     }
     const vec3 unskinned = LoadPosition(vertices, stride, draws.draws[gl_BaseInstance].position);
-    const vec3 model =
-        bones != 0u ? SkinPosition(unskinned, skin, palette, bones) : unskinned;
+    const mat3x4 blend = bones != 0u ? SkinRows(skin, palette, bones) : mat3x4(1.0);
+    const vec3 model = bones != 0u ? SkinnedPosition(unskinned, blend) : unskinned;
     const mat4 world_view = draws.draws[gl_BaseInstance].world_view;
     const vec3 view_position = (world_view * vec4(model, 1.0)).xyz;
     vec4 clip = draws.draws[gl_BaseInstance].world_view_projection * vec4(model, 1.0);
@@ -58,13 +58,13 @@ void main() {
     vec3 model_normal = vec3(0.0);
     if ((normal_element >> 8) != 0u) {
         vec3 n = LoadNormal(vertices, stride, normal_element);
-        n = bones != 0u ? SkinDirection(n, skin, palette, bones) : n;
+        n = bones != 0u ? SkinnedDirection(n, blend) : n;
         model_normal = n;
         normal = normalize(mat3(world_view) * n);
     }
     if ((normal_element >> 8) != 0u && (tangent_element >> 8) != 0u) {
         const vec4 t = LoadTangent(vertices, stride, tangent_element);
-        const vec3 turned = bones != 0u ? SkinDirection(t.xyz, skin, palette, bones) : t.xyz;
+        const vec3 turned = bones != 0u ? SkinnedDirection(t.xyz, blend) : t.xyz;
         tangent = vec4(normalize(mat3(world_view) * turned), t.w);
         const vec3 eye = normalize(view_position);
         const float facing = 1.0 / dot(normal, eye);

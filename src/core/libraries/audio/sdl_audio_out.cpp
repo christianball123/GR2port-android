@@ -6,9 +6,13 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <thread>
 #include <SDL3/SDL_audio.h>
+#ifdef __ANDROID__
+#include <SDL3/SDL_events.h>
+#endif
 #include <SDL3/SDL_hints.h>
 
 #include "common/logging/log.h"
@@ -26,6 +30,29 @@
 #define SDL_INVALID_AUDIODEVICEID 0
 
 namespace Libraries::AudioOut {
+
+#ifdef __ANDROID__
+// Odd generations are backgrounded. A generation also detects a pause/resume between outputs.
+static std::atomic<u64> android_audio_generation{0};
+
+static bool SDLCALL WatchAudioLifecycle(void*, SDL_Event* event) {
+    if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
+        event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+        const bool background = event->type == SDL_EVENT_WILL_ENTER_BACKGROUND;
+        const u64 generation = android_audio_generation.load();
+        if (static_cast<bool>(generation & 1) != background) {
+            android_audio_generation.store(generation + 1);
+        }
+    }
+    return true;
+}
+
+void SDLAudioOut::WatchAndroidLifecycle() {
+    if (!SDL_AddEventWatch(&WatchAudioLifecycle, nullptr)) {
+        LOG_ERROR(Lib_AudioOut, "Failed to watch Android audio lifecycle: {}", SDL_GetError());
+    }
+}
+#endif
 
 // Volume constants
 constexpr float VOLUME_0DB = 32768.0f; // 1 << 15
@@ -88,13 +115,28 @@ public:
         convert(ptr, internal_buffer, buffer_frames, nullptr);
         HandleTiming(current_time);
 
-        if ((output_count++ & 0xF) == 0) { // Check every 16 outputs
-            ManageAudioQueue();
+#ifdef __ANDROID__
+        if (DiscardForAndroidLifecycle()) {
+            last_output_time.store(current_time, std::memory_order_release);
+            return;
         }
+#endif
+        ManageAudioQueue();
+#ifdef __ANDROID__
+        if (DiscardForAndroidLifecycle()) {
+            last_output_time.store(current_time, std::memory_order_release);
+            return;
+        }
+#endif
 
         if (!SDL_PutAudioStreamData(stream, internal_buffer, internal_buffer_size)) [[unlikely]] {
             LOG_ERROR(Lib_AudioOut, "Failed to output to SDL audio stream: {}", SDL_GetError());
         }
+#ifdef __ANDROID__
+        else {
+            ++submitted_blocks;
+        }
+#endif
 
         last_output_time.store(current_time, std::memory_order_release);
     }
@@ -135,6 +177,11 @@ public:
     u64 GetLastOutputTime() const {
         return last_output_time.load(std::memory_order_acquire);
     }
+#ifdef __ANDROID__
+    u64 GetSubmittedBlocks() const override {
+        return submitted_blocks;
+    }
+#endif
 
 private:
     bool Initialize(OrbisAudioOutPort type) {
@@ -248,10 +295,69 @@ private:
         }
     }
 
-    void ManageAudioQueue() {
-        const auto queued = SDL_GetAudioStreamQueued(stream);
+#ifdef __ANDROID__
+    bool DiscardForAndroidLifecycle() {
+        const u64 generation = android_audio_generation.load();
+        const bool background = (generation & 1) != 0;
+        if (generation != audio_generation) {
+            SDL_ClearAudioStream(stream);
+            audio_generation = generation;
+            LOG_INFO(Lib_AudioOut, "Android audio {}ch: {} (generation {})", num_channels,
+                     background ? "background" : "foreground", generation);
+        }
+        return background;
+    }
+#endif
 
-        if (queued >= queue_threshold) [[unlikely]] {
+    void ManageAudioQueue() {
+        const bool sample = (output_count++ & 0xF) == 0;
+#ifndef __ANDROID__
+        if (!sample) {
+            return;
+        }
+#endif
+        auto queued = SDL_GetAudioStreamQueued(stream);
+        if (queued < 0) {
+            return;
+        }
+
+#ifdef __ANDROID__
+        queue_min = std::min(queue_min, queued);
+        queue_max = std::max(queue_max, queued);
+        if (sample) {
+            queue_empty_checks += queued == 0;
+        }
+        if (static_cast<u32>(queued) >= queue_threshold) {
+            ++queue_waits;
+            // Let the audio device drain a scheduling burst before discarding queued sound.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+            do {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                if (android_audio_generation.load() != audio_generation) {
+                    return;
+                }
+                queued = SDL_GetAudioStreamQueued(stream);
+                if (queued < 0) {
+                    return;
+                }
+            } while (static_cast<u32>(queued) >= queue_threshold &&
+                     std::chrono::steady_clock::now() < deadline);
+        }
+        queue_clear_checks += static_cast<u32>(queued) >= queue_threshold;
+        if (sample && ++queue_checks == 64) {
+            LOG_INFO(Lib_AudioOut,
+                     "Android audio {}ch: queue {}-{} bytes, empty {}/64, waits {}, clears {}",
+                     num_channels, queue_min, queue_max, queue_empty_checks, queue_waits,
+                     queue_clear_checks);
+            queue_min = std::numeric_limits<int>::max();
+            queue_max = 0;
+            queue_empty_checks = 0;
+            queue_waits = 0;
+            queue_clear_checks = 0;
+            queue_checks = 0;
+        }
+#endif
+        if (static_cast<u32>(queued) >= queue_threshold) [[unlikely]] {
             LOG_DEBUG(Lib_AudioOut, "Clearing backed up audio queue ({} >= {})", queued,
                       queue_threshold);
             SDL_ClearAudioStream(stream);
@@ -268,9 +374,17 @@ private:
             return false;
         }
 
+#ifdef __ANDROID__
+        // AAudio can accept an eight-channel track even on a stereo speaker route.
+        // Open stereo first so SDL and Android do not rematrix the PS4 surround mix.
+        ps4_downmix = num_channels == 8;
+        if (ps4_downmix) {
+            internal_buffer_size = buffer_frames * sizeof(float) * 2;
+        }
+#endif
         const SDL_AudioSpec fmt = {
             .format = SDL_AUDIO_F32LE,
-            .channels = static_cast<u8>(num_channels),
+            .channels = ps4_downmix ? 2 : static_cast<int>(num_channels),
             .freq = static_cast<int>(sample_rate),
         };
 
@@ -282,7 +396,7 @@ private:
         }
 
         SDL_AudioSpec dev_spec{};
-        if (num_channels >= 6 &&
+        if (!ps4_downmix && num_channels >= 6 &&
             SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream), &dev_spec, nullptr) &&
             dev_spec.channels >= 1 && dev_spec.channels <= 2) {
             ps4_downmix = true;
@@ -326,6 +440,15 @@ private:
 
         LOG_INFO(Lib_AudioOut, "Opened audio device: {} ({} Hz, {} ch, gain: {:.3f})", device_name,
                  sample_rate, num_channels, initial_gain);
+#ifdef __ANDROID__
+        int device_frames = 0;
+        if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream), &dev_spec, &device_frames)) {
+            LOG_INFO(Lib_AudioOut,
+                     "Android audio driver {}: {} Hz, {} device channels, {} frames, PS4 downmix {}",
+                     SDL_GetCurrentAudioDriver(), dev_spec.freq, dev_spec.channels, device_frames,
+                     ps4_downmix);
+        }
+#endif
         return true;
     }
 
@@ -497,8 +620,13 @@ private:
             LOG_WARNING(Lib_AudioOut, "Failed to get SDL buffer size: {}", SDL_GetError());
         }
 
+#ifdef __ANDROID__
+        const u32 sdl_buffer_size = sdl_buffer_frames * (internal_buffer_size / buffer_frames);
+        queue_threshold = std::max(internal_buffer_size, sdl_buffer_size) * QUEUE_MULTIPLIER;
+#else
         const u32 sdl_buffer_size = sdl_buffer_frames * sizeof(float) * num_channels;
         queue_threshold = std::max(guest_buffer_size, sdl_buffer_size) * QUEUE_MULTIPLIER;
+#endif
 
         LOG_DEBUG(Lib_AudioOut, "Audio queue threshold: {} bytes (SDL buffer: {} frames)",
                   queue_threshold, sdl_buffer_frames);
@@ -643,6 +771,16 @@ private:
     u64 next_output_time{0};
     u64 last_volume_check_time{0};
     u32 output_count{0};
+#ifdef __ANDROID__
+    u64 audio_generation{0};
+    u64 submitted_blocks{0};
+    int queue_min{std::numeric_limits<int>::max()};
+    int queue_max{0};
+    u32 queue_checks{0};
+    u32 queue_empty_checks{0};
+    u32 queue_waits{0};
+    u32 queue_clear_checks{0};
+#endif
 
     // Buffers
     u32 internal_buffer_size{0};

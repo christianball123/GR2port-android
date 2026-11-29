@@ -29,6 +29,9 @@ layout(location = 0) out vec4 g_albedo;
 layout(location = 1) out vec2 g_normal;
 layout(location = 2) out vec4 g_surface;
 
+layout(constant_id = 101) const bool GroupDraws = true;
+layout(constant_id = 102) const bool SimpleMaterial = false;
+
 // Half a hard light of the gradation over the colour.
 vec3 Gradate(vec3 color) {
     const vec3 lighter = 1.0 - 2.0 * (1.0 - gradation) * (1.0 - color);
@@ -226,19 +229,19 @@ void Shade(uint draw) {
     }
     const uint index = material_index - 1u;
     Materials table = scene_materials;
-    if ((table.materials[index].flags & MaterialLayers) != 0u) {
+    if (!SimpleMaterial && (table.materials[index].flags & MaterialLayers) != 0u) {
         WriteLayers(table.materials[index].layer_material, table.materials[index].hatching, n);
         return;
     }
-    if ((table.materials[index].flags & MaterialGem) != 0u) {
+    if (!SimpleMaterial && (table.materials[index].flags & MaterialGem) != 0u) {
         WriteGem(table.materials[index].layer_material, n);
         return;
     }
-    if ((table.materials[index].flags & MaterialRooms) != 0u) {
+    if (!SimpleMaterial && (table.materials[index].flags & MaterialRooms) != 0u) {
         WriteRooms(table.materials[index].layer_material, color_handle, color_scale.rgb, n);
         return;
     }
-    const bool layered = (table.materials[index].flags & MaterialLayered) != 0u;
+    const bool layered = !SimpleMaterial && (table.materials[index].flags & MaterialLayered) != 0u;
     const float weight = layered ? vertex_color.a : 1.0;
     const uint normal_map = table.materials[index].normal_map;
     const vec4 normal_transform = table.materials[index].normal_transform;
@@ -247,7 +250,7 @@ void Shade(uint draw) {
     vec2 uv = texcoord.xy;
     const float parallax = mix(table.materials[index].layered_parallax,
                                table.materials[index].parallax, weight);
-    if (normal_map != 0u && tangent.xyz != vec3(0.0) && parallax != 0.0) {
+    if (!SimpleMaterial && normal_map != 0u && tangent.xyz != vec3(0.0) && parallax != 0.0) {
         uv = (Parallax(normal_map, start, texcoord.zw * parallax, n.z) - normal_transform.xy) /
              normal_transform.zw;
     }
@@ -306,6 +309,10 @@ void Shade(uint draw) {
 // constants and textures load once for the wave, into scalar registers. It takes at most one turn a
 // lane, whatever the driver makes of the turns: a lane no turn reached shades its own draw.
 void main() {
+    if (!GroupDraws) {
+        Shade(draw_index);
+        return;
+    }
     for (uint turn = 0u; turn < gl_SubgroupSize; turn++) {
         const uint draw = subgroupBroadcastFirst(draw_index);
         if (draw == draw_index) {

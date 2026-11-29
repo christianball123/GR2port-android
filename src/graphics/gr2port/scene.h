@@ -596,14 +596,12 @@ struct Draw {
 };
 static_assert(sizeof(Draw) == 224);
 
-/// A static shadow caster, read by the vertex shader at gl_InstanceIndex.
+/// A shadow caster, read by the vertex shader at gl_BaseInstance.
 struct Caster {
-    float world[16];
+    float clip_from_model[Cascades][16];
     u64 vertices;
     u32 stride;
     u32 position;
-    /// Its view-projection in the cascade's tables.
-    u32 table;
     /// Alpha-tested casters: the colour texture's handle, the texture coordinate element (as
     /// Draw's) and the alpha below which the caster lets light through.
     u32 texture;
@@ -615,7 +613,7 @@ struct Caster {
     u32 bones;
     u32 padding[3];
 };
-static_assert(sizeof(Caster) == 128);
+static_assert(sizeof(Caster) == 256);
 
 /// A deformed instance the renderer skins as the game's Skin deformer does: from its shape's
 /// vertex data at source into the renderer's copy at destination, both of stride bytes a vertex

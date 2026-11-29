@@ -8,6 +8,10 @@
 
 #include <atomic>
 
+#ifdef GR2_ANDROID_FEX
+#include "guest/fiber_context.h"
+#endif
+
 namespace Core::Loader {
 class SymbolsResolver;
 }
@@ -49,6 +53,10 @@ struct OrbisFiberContext {
     u64 return_val;
     // Recompiled mode: the side of the thread that runs the fibers, which they return to.
     Core::Recompiled::HostFiber* thread_side;
+#ifdef GR2_ANDROID_FEX
+    Core::AndroidGuest::FiberRegisters guest_registers;
+    u64* resume_argument;
+#endif
 };
 
 struct OrbisFiberData {

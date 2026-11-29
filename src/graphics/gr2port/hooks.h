@@ -8,6 +8,10 @@
 
 #include "common/types.h"
 
+#ifdef GR2_ANDROID_FEX
+#include "guest/host_callback.h"
+#endif
+
 namespace Xbyak {
 class CodeGenerator;
 }
@@ -19,6 +23,16 @@ class CodeGenerator;
 // to a native function at the entry, or a return. Stubs are written by c within capacity bytes
 // of its buffer, which a rel32 jump from the executable reaches.
 namespace Gr2Port::Hooks {
+
+// Address to embed in guest x86-64 code for a call to a native function.
+template <typename R, typename... Args>
+inline const void* HostTarget(R PS4_SYSV_ABI (*function)(Args...)) {
+#ifdef GR2_ANDROID_FEX
+    return reinterpret_cast<const void*>(Core::AndroidGuest::CallbackAddress(function));
+#else
+    return reinterpret_cast<const void*>(function);
+#endif
+}
 
 /// GoldHEN patch addresses put the executable's first byte at this address.
 inline constexpr VAddr CodeBase = 0x400000;
