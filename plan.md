@@ -127,6 +127,27 @@ ADB with `install --no-incremental -r`. The installed hash matched
 `0e9c578b81b04691781f1c1652bf1e1bf8f7a6ae7a54de5cf2b3149a5e58e719`, and the existing config hash
 matched before and after. The hardware check did not run gameplay.
 
+### Save menus and launcher icon
+
+`ca4f2431` keeps an unreadable `param.sfo` out of the save search results. The Thor crash came from
+an imported slot with an unterminated SFO text field. Rebuilt the imported slot metadata from a
+game-generated SFO and preserved the original autosave. `9cd13ea7` packages the supplied launcher
+artwork at five Android densities.
+
+On November 29, NDK r30 `cmake --build out/android-game-configure --config Release --target gr2port
+gr2-fex-import-smoke -j 4` and Windows Release `out/verify-desktop-regression.cmd` passed.
+`out/android-app/prelaunch-graphics-package.sh` built the debug APK with v3 signing and 16 KiB ZIP
+alignment. AAPT2 and pixel comparison verified all five launcher icon resources. Wireless
+`adb install --no-incremental -r` upgraded the AYN Thor (Android 13/API 33) to
+`6fef7085537438f43544089fb5915a4362ec0455ff90e486c0dca5e661c38e16`. The build preceded the two
+commits and used the same source changes. Linux and runtime on a 16 KiB device were not tested.
+
+On a disposable copy of the saves, both menus skipped an unterminated SFO and an empty SFO.
+Continue reached the Episode 0 checkpoint. Load Game listed all three valid slots and opened Game
+Data 1, which reached gameplay in the Episode 5 mission replay. The save tree and configuration
+matched their original hashes after the test. Evidence is in
+`out/athor-playthrough/town-update-check/`.
+
 ### System menu guest callback fault
 
 On November 28, the AYN Thor (Android 13/API 33, Adreno 740, Turnip 26.2.5) exited while opening the System menu on the controller-fix APK, whose installed SHA-256 matched `e8c13c7657b2a3c5fc8160d806d186c0e05c061590e8aa85fac85ae9d2103edc`. `adb logcat --pid=16564` recorded a host instruction fault at guest address `0x1313b80`. `llvm-addr2line` and `llvm-objdump` on the matching `libgr2port.so` traced the host return address `0x41de0dc` to the raw virtual call in `CameraMenu::Show`, inlined into `CameraMenu::Hang`. The camera menu now uses `MenuKit::GameFunction` for its four row methods. The follow-up source audit routed 20 more direct guest callbacks through `Core::Recompiled::Call` in font rendering and text parsing, IME, network control, and NP state, callout, matching, and signaling dispatch. Evidence is in `out/android-app/thor-system-menu-fault/`.
