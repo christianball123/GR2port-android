@@ -26,6 +26,18 @@ Integrated `t3/second-screen-companion-plan` on `android/playable-port`, based o
 
 November 29 verification on the combined working tree: Android NDK r30 `cmake --build out/android-game-configure --config Release --target gr2port -j 6` passed after rebuilding stale copied source objects (16/16). Windows Release `cmd.exe /d /c out/verify-desktop-regression.cmd` passed (50/50). Java compilation, all 14 companion JNI exports, APK packaging, 16 KiB ZIP alignment and v3 signature verification passed. APK: `out/android-app/gr2port-companion-debug.apk`, SHA-256 `1ffa00ffbf2815655f3faddb1e392d6009fe8ecd6335538fb7f502f3cca9be1a`. The candidate includes other in-progress local Android changes. AYN Thor (Android 13/API 33) reported both displays OFF on ADB port 5038 and had been reserved for another test thread. Installation, gameplay, touch interaction, live toggle and display lifecycle remain unverified on hardware.
 
+The four-finger toggle in `04e98206` updates the same saved preference as Graphics Settings.
+Android NDK r30 `cmake --build out/android-game-configure --config Release --target gr2port
+gr2-fex-import-smoke -j 4` and Windows Release `out/verify-desktop-regression.cmd` passed.
+`out/android-app/prelaunch-graphics-package.sh` produced a v3-signed, 16 KiB ZIP-aligned APK.
+The AYN Thor (Android 13/API 33) received the APK over wireless ADB and its installed SHA-256 was
+`1af944a55a302c373a3b84bbee95cfbc14882d98cbde3adcae6fe10d22814d78`. The build preceded the source
+commit. The detector passed seven MotionEvent checks. Injected top-display touches in Banga
+Settlement removed and restored the lower-screen presentation and updated the persisted setting
+twice. A three-finger tap left both unchanged. Save and config hashes matched after restoration.
+Evidence is in `out/android-app/companion-four-finger/`. Companion shortcuts, sleep behavior, and
+runtime on a 16 KiB device remain unverified.
+
 ### Episode 24 at 544p
 
 On November 28, `adb shell run-as org.gr2port.android cat files/GR2port/log/log.txt` confirmed episode 24 playback and 968×544 rendering after restarting the game on the AYN Thor (Android 13/API 33, Adreno 740, Turnip 26.2.5). The installed callback-fix APK at `4341d72e` plus local changes matched SHA-256 `66f09462020b0379441367d5b5dfd4401826babcabac51608770bd4a9b59d46a`. The user flew around the boss fight with Low shadows and half-resolution particles. A heavy 600-present window averaged 25.23 drawn FPS with 114 skips, zero failed presents, 37.277 ms GPU, 67.37 ms p99, and an 84.75 ms longest gap. Surfaces took 14.302 ms, the interval covering fog apply and after-fog particles took 8.678 ms, and shadow cascades totaled 5.889 ms. The preceding 600-present window averaged 27.80 FPS with 39 skips and 32.008 ms GPU. The run was manual with mixed camera views. Evidence is in `out/android-app/thor-544p-boss/confirmed-544p.log`.

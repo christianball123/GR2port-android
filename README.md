@@ -68,7 +68,7 @@ All three mobile presets cap game rendering at 30 FPS, use Snapdragon GSR 2 for 
 
 Development builds have reached gameplay and reloaded a manual save after a cold restart on the **AYN Thor** (Android 13, Adreno 740, Mesa Turnip). All 29 campaign benchmark routes are defined. A continuous playthrough, campaign-wide 30 FPS at the Steam Deck preset, and runtime testing on devices with 16 KiB memory pages are still pending. [Port plan and device results](plan.md)
 
-End-to-end FPKG import and the second-screen companion still need hardware testing. Frame generation still needs in-game pacing verification. [Import tests](plan.md#in-app-game-import) · [Companion tests](plan.md#thor-second-screen-companion) · [Graphics tests](plan.md#android-upscaling-and-adaptive-resolution)
+End-to-end FPKG import, the companion's touch shortcuts and sleep behavior, and frame generation pacing still need in-game verification. The four-finger companion toggle passed on the Thor. [Import tests](plan.md#in-app-game-import) · [Companion tests](plan.md#thor-second-screen-companion) · [Graphics tests](plan.md#android-upscaling-and-adaptive-resolution)
 
 ## Build the debug APK
 
