@@ -7,7 +7,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 *Gravity Rush 2* on ARM64 Android, with a Vulkan renderer, handheld graphics presets, and built-in support for the AYN Thor's lower screen.
 
-[Install and launch](#install-and-launch) · [Build the APK](#build-the-debug-apk) · [Development status](#development-status)
+[Install and launch](#install-and-launch) · [Build the APK](#build-the-debug-apk)
 
 ![Kat stands on cracked orange ground beneath a luminous sphere in Episode 19](docs/screenshots/thor-episode-19.png)
 
@@ -18,8 +18,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
 - **FPKG import.** Select your own base game and matching v1.11 update in the Android launcher. GR2port extracts and validates both packages.
 - **Graphics settings before you play.** Pick a mobile preset, change resolution and detail, or turn on the FPS counter from the launcher. The title and in-game System menus also offer graphics settings.
 - **Adaptive resolution and Snapdragon GSR 2.** Choose between extra headroom in crowded scenes and higher detail. Experimental 2× frame generation is available with a 30 FPS cap and a 60 Hz SDR display.
-- **Gamepad and motion controls.** Play with the Thor's built-in controller in Xbox mode or connect a gamepad. GR2port can use the device's gyro and accelerometer when the controller has no gyro.
-- **Second Screen Companion.** The Thor's lower display can show the map, mission information, and touch shortcuts. The companion is on by default. During gameplay, tap the top screen with four fingers or use **Graphics Settings → Graphics → Second Screen Companion** to toggle it. [Companion preview](#ayn-thor-second-screen-companion)
+- **Gamepad, touchscreen and motion controls.** Play with the Thor's built-in controller in Xbox mode, connect a gamepad, or use the on-screen controller. GR2port can use the device's gyro and accelerometer when the controller has no gyro. [Controls](#controls)
+- **Second Screen Companion.** Use the Thor's lower display for the interactive map, mission tracker, gear and camera. The companion is on by default. During gameplay, tap the top screen with four fingers or use **Graphics Settings → Graphics → Second Screen Companion** to toggle it. [Companion preview](#ayn-thor-second-screen-companion)
 
 FEXCore runs the game's x86-64 code on ARM64. Android shares the native Vulkan renderer with the Windows and Linux port. [Desktop GR2port](https://github.com/junminlee2004/GR2port)
 
@@ -30,19 +30,40 @@ FEXCore runs the game's x86-64 code on ARM64. Android shares the native Vulkan r
   <img width="49%" src="docs/screenshots/thor-episode-26.png" alt="Kat faces a towering enemy under a red sky in Episode 26">
 </p>
 
-*A rooftop view from Episode 16 and a battle from Episode 26, both captured on the AYN Thor. Gravity Rush 2 imagery © Sony Interactive Entertainment LLC. The project GPL license covers the code.*
+<p>
+  <img width="49%" src="docs/screenshots/thor-episode-09.jpg" alt="Gameplay in Episode 9 on the AYN Thor">
+  <img width="49%" src="docs/screenshots/thor-episode-24.jpg" alt="Gameplay in Episode 24 on the AYN Thor">
+</p>
+
+*Gameplay captures from Episodes 16, 26, 9 and 24 on the AYN Thor. Gravity Rush 2 imagery © Sony Interactive Entertainment LLC. The project GPL license covers the code.*
 
 ### AYN Thor Second Screen Companion
 
-![Four companion UI previews showing the map, mission tracker, talisman inventory, and skill upgrades](docs/screenshots/thor-companion-preview.png)
+<p>
+  <img width="49%" src="docs/screenshots/thor-companion-map.png" alt="Second Screen Companion Map tab">
+  <img width="49%" src="docs/screenshots/thor-companion-missions.png" alt="Second Screen Companion Missions tab">
+</p>
+<p>
+  <img width="49%" src="docs/screenshots/thor-companion-gear.png" alt="Second Screen Companion Gear tab">
+  <img width="49%" src="docs/screenshots/thor-companion-camera.png" alt="Second Screen Companion Camera tab">
+</p>
 
-*Design previews with sample values. Clockwise from top left, the tabs show Map, Missions, Power Up, and Talismans.* [Companion test status](plan.md#thor-second-screen-companion)
+*Android layout-test captures with simulated game data. [Companion test status](plan.md#thor-second-screen-companion)*
+
+- **Map.** Browse the district or world map, drag and pinch to zoom, center on Kat, and tap map markers to set a waypoint on the gameplay HUD.
+- **Missions.** View current and available missions, track checkpoints, set or clear a waypoint, and use Find Objective.
+- **Gear.** View equipped talismans and Power Up skill levels.
+- **Camera.** Preview the camera and access photo mode, the viewfinder, screenshots and the picture roll on the top screen.
+
+All four tabs show health, gravity, special attack and gem counts during gameplay.
 
 ## Requirements
 
-- An `arm64-v8a` device running Android 13 (API 33) or newer, with a Vulkan 1.3 driver. The Thor with Turnip is the tested configuration.
+- An `arm64-v8a` device running Android 13 (API 33) or newer, with a Vulkan 1.3 driver.
 - Your own PS4 base game and matching **v1.11 update**, either as repacked PS4 packages (FPKGs) or as extracted folders for developer staging. Official encrypted PlayStation packages are unsupported.
-- Free storage for the extracted game and update. Some Android file providers also require temporary space for a copy of the package being imported.
+- About 28 GB (26 GiB) of free storage for the extracted base game and update, plus space for your original packages if you keep them on the device. Some Android file providers also require temporary space for a copy of the package being imported.
+
+Gameplay has been tested on the AYN Thor (Android 13, Adreno 740, Mesa Turnip). Other devices may have compatibility or performance issues. [Port plan and device results](plan.md)
 
 ## Install and launch
 
@@ -51,6 +72,12 @@ FEXCore runs the game's x86-64 code on ARM64. Android shares the native Vulkan r
 3. If you want to tune the game before starting, open **Graphics Settings** and press **Save** when done. Press **Play** to start.
 
 You can also stage an extracted base game and update using ADB and the Python staging script. [Android build guide](android/README.md)
+
+## Controls
+
+With no physical gamepad connected, the game displays a translucent touchscreen controller with both analog sticks, L3/R3, directional and face buttons, shoulder buttons, triggers, Options and a two-finger touchpad. Multi-touch lets you move the sticks while holding other buttons.
+
+When a connected gamepad has no built-in touchpad, the gameplay touchscreen acts as the PS4 touchpad. Tap to click, hold for a sustained click, or swipe for touch gestures. With Type A controls, swipe up to switch to Lunar style or down to switch to Jupiter style after unlocking them. On the Thor, use the top screen for these gestures. A four-finger tap toggles the companion. With the touchscreen controller visible, tap outside its buttons for that shortcut.
 
 ## Mobile graphics presets
 
@@ -62,13 +89,11 @@ All three mobile presets cap game rendering at 30 FPS, use Snapdragon GSR 2 for 
 | Mobile Performance | Fixed 480p | 720p |
 | Mobile Quality | Adaptive 720p to 1080p | 1080p |
 
+![Graphics Settings on the AYN Thor](docs/screenshots/thor-graphics-settings.jpg)
+
+You can also adjust render resolution, adaptive resolution, environment detail, shadows, upscale sharpening and the FPS cap. Experimental 2× Frame Generation works with a 30 FPS cap and a 60 Hz SDR display. The game requests a 60 Hz mode at the current display resolution when available. Frame Generation is off by default and requires a restart.
+
 **FPS Counter** shows the rendered frame rate in the upper-right corner. With frame generation enabled, it also shows the total rate of frames presented. [Android graphics settings guide](android/README.md#drive-the-ayn-thor-from-adb)
-
-## Development status
-
-Development builds have reached gameplay and reloaded a manual save after a cold restart on the **AYN Thor** (Android 13, Adreno 740, Mesa Turnip). All 29 campaign benchmark routes are defined. A continuous playthrough, campaign-wide 30 FPS at the Steam Deck preset, and runtime testing on devices with 16 KiB memory pages are still pending. [Port plan and device results](plan.md)
-
-End-to-end FPKG import, the companion's touch shortcuts and sleep behavior, and frame generation pacing still need in-game verification. The four-finger companion toggle passed on the Thor. [Import tests](plan.md#in-app-game-import) · [Companion tests](plan.md#thor-second-screen-companion) · [Graphics tests](plan.md#android-upscaling-and-adaptive-resolution)
 
 ## Build the debug APK
 
