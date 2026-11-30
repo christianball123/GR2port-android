@@ -133,9 +133,11 @@ corner. It updates twice a second and applies when you save. Generated frames ar
 968×544. The **720p (480p internal)** setting reconstructs from approximately 854×480. With an adaptive resolution it keeps the output at the selected resolution and reconstructs from whichever tier is active. Upscale Sharpening controls the reconstructed world.
 
 **Frame Generation** offers an experimental 2× mode for a 30 FPS cap and a 60 Hz SDR display.
+The game requests a 60 Hz mode at the display's current resolution when that mode is available.
 It interpolates gameplay using camera motion and retains the current HUD. It skips UI-only frames,
-camera cuts and frames without GPU headroom or a free presentation image. The renderer logs
-generated presents separately from game frames. Frame Generation is off by default. Both features require a restart.
+camera cuts and frames without GPU headroom or a free presentation image. The **FPS Counter**
+shows the rendered rate and total presentation rate separately. Frame Generation is off by
+default. Both features require a restart.
 
 The Android **Preset** menu offers three mobile profiles. **Custom** appears when your settings
 do not match one of them.

@@ -20,16 +20,26 @@ import org.libsdl.app.SDLActivity;
 public final class GameActivity extends SDLActivity {
     private boolean restarting;
     private boolean started;
+    private boolean frameGenerationRequested;
     private DisplayManager displays;
     private CompanionPresentation companion;
     private final FourFingerTap companionTap = new FourFingerTap();
     private final Handler companionHandler = new Handler(Looper.getMainLooper());
     private static native boolean nativeCompanionEnabled();
     private static native boolean nativeToggleCompanion();
+    private static native boolean nativeWantsFrameGeneration();
+    private static native void nativeSetFrameGenerationRefreshRate(float rate);
 
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int id) { updateCompanion(); }
-        @Override public void onDisplayChanged(int id) { updateCompanion(); }
+        @Override public void onDisplayChanged(int id) {
+            Display display = getDisplay();
+            if (frameGenerationRequested && started && display != null &&
+                    id == display.getDisplayId()) {
+                nativeSetFrameGenerationRefreshRate(display.getMode().getRefreshRate());
+            }
+            updateCompanion();
+        }
         @Override public void onDisplayRemoved(int id) { updateCompanion(); }
     };
 
@@ -43,6 +53,9 @@ public final class GameActivity extends SDLActivity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        try {
+            frameGenerationRequested = nativeWantsFrameGeneration();
+        } catch (UnsatisfiedLinkError ignored) { }
         displays = getSystemService(DisplayManager.class);
         if (displays != null) displays.registerDisplayListener(displayListener, companionHandler);
     }
@@ -50,14 +63,38 @@ public final class GameActivity extends SDLActivity {
     @Override protected void onStart() {
         super.onStart();
         started = true;
+        if (frameGenerationRequested) requestFrameGenerationMode();
         companionHandler.post(companionPoll);
     }
 
     @Override protected void onStop() {
         started = false;
+        if (frameGenerationRequested) nativeSetFrameGenerationRefreshRate(0);
         companionHandler.removeCallbacks(companionPoll);
         closeCompanion();
         super.onStop();
+    }
+
+    private void requestFrameGenerationMode() {
+        Display display = getDisplay();
+        if (display == null) return;
+        Display.Mode current = display.getMode();
+        nativeSetFrameGenerationRefreshRate(current.getRefreshRate());
+        Display.Mode preferred = null;
+        for (Display.Mode mode : display.getSupportedModes()) {
+            float distance = Math.abs(mode.getRefreshRate() - 60f);
+            if (mode.getPhysicalWidth() == current.getPhysicalWidth() &&
+                    mode.getPhysicalHeight() == current.getPhysicalHeight() && distance <= 0.6f &&
+                    (preferred == null || distance < Math.abs(preferred.getRefreshRate() - 60f))) {
+                preferred = mode;
+            }
+        }
+        WindowManager.LayoutParams attributes = getWindow().getAttributes();
+        int modeId = preferred != null ? preferred.getModeId() : 0;
+        if (attributes.preferredDisplayModeId != modeId) {
+            attributes.preferredDisplayModeId = modeId;
+            getWindow().setAttributes(attributes);
+        }
     }
 
     @Override protected void onDestroy() {

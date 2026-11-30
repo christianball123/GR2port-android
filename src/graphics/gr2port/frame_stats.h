@@ -14,6 +14,8 @@ struct Values {
     double game_fps = 0.0;
 #ifdef __ANDROID__
     double presented_fps = 0.0;
+    double generated_fps = 0.0;
+    bool frame_generation_requested = false;
 #endif
     /// GPU time per drawn frame, render thread work per drawn frame, its wait for a frame slot
     /// and a swapchain image, and the capture on the game's draw thread per game frame.

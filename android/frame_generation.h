@@ -14,6 +14,8 @@ namespace Gr2Port::Android {
 
 class FrameGeneration {
 public:
+    static bool SupportsRefreshRate(double rate) { return rate >= 59.4 && rate <= 60.6; }
+
     // Configure and resize with the device idle.
     bool Configure(const Device& device, Memory& memory, vk::Format format, u32 slots);
     void Resize(vk::Extent2D extent);

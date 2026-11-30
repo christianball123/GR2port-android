@@ -23,6 +23,9 @@ constexpr double Tolerance = 0.01;
 constexpr double Lead = 0.01;
 
 std::atomic<double> g_refresh_rate{0.0};
+#ifdef __ANDROID__
+std::atomic<double> g_android_refresh_rate{0.0};
+#endif
 std::atomic<bool> g_synced{false};
 
 } // namespace
@@ -32,8 +35,14 @@ void SetRefreshRate(double rate) {
 }
 
 #ifdef __ANDROID__
+void SetAndroidRefreshRate(double rate) {
+    g_android_refresh_rate.store(rate, std::memory_order_relaxed);
+}
+
 double RefreshRate() {
-    return g_refresh_rate.load(std::memory_order_relaxed);
+    // A window's Android display mode can change without an SDL surface resize.
+    const double rate = g_android_refresh_rate.load(std::memory_order_relaxed);
+    return rate > 0.0 ? rate : g_refresh_rate.load(std::memory_order_relaxed);
 }
 #endif
 
@@ -43,7 +52,11 @@ void SetSynced(bool synced) {
 
 std::chrono::nanoseconds Period(u32 frame_rate) {
     double rate = frame_rate;
+#ifdef __ANDROID__
+    const double refresh = RefreshRate();
+#else
     const double refresh = g_refresh_rate.load(std::memory_order_relaxed);
+#endif
     if (g_synced.load(std::memory_order_relaxed) && refresh > 0.0) {
         // The monitor shows a frame for a whole number of refreshes, or a whole number of frames
         // fall in one refresh.

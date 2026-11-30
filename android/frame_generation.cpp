@@ -4,12 +4,17 @@
 #include "frame_generation.h"
 
 #include <algorithm>
+#include <exception>
+
+#include <jni.h>
 
 #include "common/logging/log.h"
 #include "graphics/gr2port/imgui_relay.h"
+#include "graphics/gr2port/settings.h"
 #include "graphics/gr2port/shaders/frame_generation_frag.h"
 #include "graphics/gr2port/shaders/fullscreen_vert.h"
 #include "graphics/gr2port/ui.h"
+#include "graphics/gr2port/vblank.h"
 #include "graphics/gr2port/velocity.h"
 
 namespace Gr2Port::Android {
@@ -207,3 +212,21 @@ void FrameGeneration::Record(vk::CommandBuffer cmd, u32 slot, const Image& pictu
 }
 
 } // namespace Gr2Port::Android
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_gr2port_android_GameActivity_nativeWantsFrameGeneration(JNIEnv*, jclass) {
+    try {
+        const auto settings = Gr2Port::Settings::Get();
+        return settings.graphics.frame_generation && settings.game.frame_rate == 30 &&
+               !settings.display.hdr;
+    } catch (const std::exception& error) {
+        LOG_WARNING(Render_Vulkan, "GR2port: cannot read frame generation setting: {}", error.what());
+        return JNI_FALSE;
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_gr2port_android_GameActivity_nativeSetFrameGenerationRefreshRate(JNIEnv*, jclass,
+                                                                       jfloat rate) {
+    Gr2Port::Vblank::SetAndroidRefreshRate(rate);
+}

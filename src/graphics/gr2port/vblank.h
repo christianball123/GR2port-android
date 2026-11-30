@@ -18,6 +18,7 @@ namespace Gr2Port::Vblank {
 void SetRefreshRate(double rate);
 
 #ifdef __ANDROID__
+void SetAndroidRefreshRate(double rate);
 double RefreshRate();
 #endif
 

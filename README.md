@@ -62,7 +62,7 @@ All three mobile presets cap game rendering at 30 FPS, use Snapdragon GSR 2 for 
 | Mobile Performance | Fixed 480p | 720p |
 | Mobile Quality | Adaptive 720p to 1080p | 1080p |
 
-**FPS Counter** shows the rendered frame rate in the upper-right corner and excludes generated frames. [Android graphics settings guide](android/README.md#drive-the-ayn-thor-from-adb)
+**FPS Counter** shows the rendered frame rate in the upper-right corner. With frame generation enabled, it also shows the total rate of frames presented. [Android graphics settings guide](android/README.md#drive-the-ayn-thor-from-adb)
 
 ## Development status
 

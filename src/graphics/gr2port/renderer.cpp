@@ -177,6 +177,7 @@ struct Published {
     u64 capture_ns = 0;
 #ifdef __ANDROID__
     u32 failed_presents = 0;
+    u32 generated_presents = 0;
 #endif
 };
 constexpr auto PublishPeriod = std::chrono::milliseconds{500};
@@ -191,6 +192,9 @@ struct Stats {
     u32 generated_presents = 0;
     u32 generated_unavailable = 0;
     u32 generated_failed = 0;
+    u32 generation_budget_skips = 0;
+    u32 generation_scene_skips = 0;
+    u32 generation_history_skips = 0;
 #endif
     u32 present_intervals = 0;
     std::chrono::steady_clock::duration present_elapsed{};
@@ -327,6 +331,7 @@ private:
     bool scene_lower_resolution = false;
     u32 resolution_samples = 0;
     Android::FrameGeneration frame_generation;
+    bool generation_refresh_supported = false;
     bool generation_ready = false;
     bool generation_headroom = false;
     u32 generation_budget_samples = 0;
@@ -608,9 +613,11 @@ bool Thread::Recreate() {
     const Settings::Display display = Settings::Get().display;
     swapchain->SetHdr(display.hdr);
 #ifdef __ANDROID__
+    const double refresh_rate = Vblank::RefreshRate();
+    generation_refresh_supported = Android::FrameGeneration::SupportsRefreshRate(refresh_rate);
     const bool generation_requested = graphics.frame_generation && started.game.frame_rate == 30 &&
                                       !display.hdr && timestamps &&
-                                      std::abs(Vblank::RefreshRate() - 60.0) <= 0.6 &&
+                                      generation_refresh_supported &&
                                       std::ranges::all_of(slots, [](const Slot& slot) {
                                           return static_cast<bool>(slot.generated_acquired);
                                       });
@@ -638,7 +645,7 @@ bool Thread::Recreate() {
     frame_generation.Resize(generation_ready ? scene_extent : vk::Extent2D{});
     if (graphics.frame_generation && !needs_swapchain) {
         LOG_INFO(Render_Vulkan, "GR2port: 2x frame generation {}, display {:.2f} Hz, cap {} FPS",
-                 generation_ready ? "ready" : "unavailable", Vblank::RefreshRate(),
+                 generation_ready ? "ready" : "unavailable", refresh_rate,
                  started.game.frame_rate);
     }
 #endif
@@ -1549,21 +1556,29 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
             Look::RecordComposite(cmd, packet.address, world, Ui::WorldGain() ? hdr_peak : 0.0f);
             Ui::EndWorld(cmd);
 #ifdef __ANDROID__
-            if (generation_ready && generation_headroom && frame_generation.Matches(world) &&
-                std::abs(Vblank::RefreshRate() - 60.0) <= 0.6 && header.draws != 0 &&
-                header.indices <= MaxFrameIndices() && header.ui.world == header.ui.picture &&
-                header.ui.copy == 0 && header.ui.photo == 0) {
-                picture_for_generation = Ui::TargetImage(header, header.ui.picture);
-                const bool interpolate = frame_generation.Eligible(header, packet.data);
-                frame_generation.Capture(cmd, *picture_for_generation);
-                if (interpolate) {
-                    u32 generated_index = 0;
-                    if (swapchain->TryAcquire(slot.generated_acquired, generated_index,
-                                              needs_swapchain)) {
-                        slot.generated_image = generated_index;
+            if (generation_ready) {
+                if (!generation_headroom) {
+                    ++stats.generation_budget_skips;
+                } else if (frame_generation.Matches(world) && header.draws != 0 &&
+                           header.indices <= MaxFrameIndices() &&
+                           header.ui.world == header.ui.picture && header.ui.copy == 0 &&
+                           header.ui.photo == 0) {
+                    picture_for_generation = Ui::TargetImage(header, header.ui.picture);
+                    const bool interpolate = frame_generation.Eligible(header, packet.data);
+                    frame_generation.Capture(cmd, *picture_for_generation);
+                    if (interpolate) {
+                        u32 generated_index = 0;
+                        if (swapchain->TryAcquire(slot.generated_acquired, generated_index,
+                                                  needs_swapchain)) {
+                            slot.generated_image = generated_index;
+                        } else {
+                            ++stats.generated_unavailable;
+                        }
                     } else {
-                        ++stats.generated_unavailable;
+                        ++stats.generation_history_skips;
                     }
+                } else {
+                    ++stats.generation_scene_skips;
                 }
             }
 #endif
@@ -1755,6 +1770,13 @@ void Thread::Frame(const SceneRing::Packet& packet) {
         (size.width != swapchain_size.width || size.height != swapchain_size.height)) {
         needs_swapchain = true;
     }
+#ifdef __ANDROID__
+    if (graphics.frame_generation && started.game.frame_rate == 30 && !started.display.hdr &&
+        generation_refresh_supported !=
+            Android::FrameGeneration::SupportsRefreshRate(Vblank::RefreshRate())) {
+        needs_swapchain = true;
+    }
+#endif
     if ((needs_swapchain && !Recreate()) || !SizeScene(header, packet.data)) {
         SceneRing::Release(packet.slot);
         return;
@@ -1901,6 +1923,10 @@ void Thread::Report() {
                  "GR2port frame generation: {} generated presents ({:.1f}/s), {} without a spare image, {} failed, GPU headroom {}",
                  stats.generated_presents, stats.generated_presents / report_seconds,
                  stats.generated_unavailable, stats.generated_failed, generation_headroom);
+        LOG_INFO(Render_Vulkan,
+                 "GR2port frame generation skips: {} GPU budget, {} scene targets, {} temporal history",
+                 stats.generation_budget_skips, stats.generation_scene_skips,
+                 stats.generation_history_skips);
     }
 #endif
     const double seconds = stats.present_intervals == stats.frames
@@ -2134,6 +2160,8 @@ void Thread::PublishStats() {
             .game_fps = static_cast<double>(game_frames - published.game_frames) / seconds,
 #ifdef __ANDROID__
             .presented_fps = (frames - (stats.failed_presents - published.failed_presents)) / seconds,
+            .generated_fps = (stats.generated_presents - published.generated_presents) / seconds,
+            .frame_generation_requested = graphics.frame_generation,
 #endif
             .gpu_ms = timed > 0 ? (stats.gpu_ms[0] - published.gpu_ms) / timed : 0.0,
             .render_ms = (stats.work_ms - published.work_ms) / frames,
@@ -2152,6 +2180,7 @@ void Thread::PublishStats() {
         .capture_ns = capture_ns,
 #ifdef __ANDROID__
         .failed_presents = stats.failed_presents,
+        .generated_presents = stats.generated_presents,
 #endif
     };
 }

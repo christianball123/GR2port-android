@@ -93,7 +93,13 @@ void DrawCounter() {
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs |
                          ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking |
                          ImGuiWindowFlags_NoBackground)) {
-        OutlinedText(values.drawing ? fmt::format("{:.0f} FPS", values.presented_fps) : "-- FPS");
+        if (values.drawing && values.frame_generation_requested) {
+            OutlinedText(fmt::format("{:.0f} rendered FPS | {:.0f} presented FPS",
+                                     values.presented_fps,
+                                     values.presented_fps + values.generated_fps));
+        } else {
+            OutlinedText(values.drawing ? fmt::format("{:.0f} FPS", values.presented_fps) : "-- FPS");
+        }
     }
     ImGui::End();
 }
