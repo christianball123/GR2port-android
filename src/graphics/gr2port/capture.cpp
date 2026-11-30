@@ -828,6 +828,19 @@ constexpr u32 DepthSteps = 640;
 alignas(64) std::array<std::array<u16, 2 * Scene::MaxDraws>, WorldLists> g_command_steps;
 alignas(64) std::array<u32, 2 * Scene::MaxDraws> g_command_order;
 
+// Whether the column-major matrix m scales each of the three axes by at most limit.
+bool ScaleAtMost(const float* m, float limit) {
+    for (u32 axis = 0; axis < 3; axis++) {
+        const float x = m[4 * axis];
+        const float y = m[4 * axis + 1];
+        const float z = m[4 * axis + 2];
+        if (!(x * x + y * y + z * z <= limit * limit)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 u32 DepthStep(float distance) {
     constexpr float Nearest = 0.125f;
     const u32 bits = std::bit_cast<u32>(std::max(distance, Nearest));
@@ -2369,12 +2382,16 @@ public:
         if (held == 0) {
             return;
         }
+        // The far cascade draws the simpler copy of a static opaque caster's mesh, at about the
+        // scale of the mesh's own units, which the copy's grid is in.
+        const bool simpler_far = boxed && !alpha_tested && mesh->shadow_chunks != nullptr &&
+                                 first % 3 == 0 && count % 3 == 0 &&
+                                 ScaleAtMost(reinterpret_cast<const float*>(world), 1.25f);
         const u32 i = header.casters++;
         Scene::Caster& caster = casters[i];
         caster.vertices = vertices;
         caster.stride = mesh->stride;
         caster.position = mesh->position;
-        const u32 first_index = mesh->first_index;
 #ifdef __ANDROID__
         if (boxed && !alpha_tested && mesh->shadow_vertices != 0) {
             caster.vertices = mesh->shadow_vertices;
@@ -2396,15 +2413,32 @@ public:
             const Matrix clip_from_model = Multiply(
                 model_to_world, caster_clips[c * Scene::CasterTables + table].view_projection);
             std::memcpy(caster.clip_from_model[c], clip_from_model.data(), MatrixBytes);
+            const bool simpler = simpler_far && c == Scene::Cascades - 1;
             // The chunks outside a cascade that does not hold the whole caster are left out.
             if (chunked && (within >> c & 1) == 0 &&
                 AddCasterChunks(c, list, table, reinterpret_cast<const float*>(world), *mesh, first,
-                                count, i, first_index)) {
+                                count, i, simpler)) {
                 continue;
             }
-            header.caster_indices[c] += count;
-            AddCasterCommand(c, list, first_index + first, count, i);
+            AddCasterRange(c, list, *mesh, first, count, i, simpler);
         }
+    }
+
+    // A caster's command for its mesh's indices first to first + count, or with simpler for the
+    // same triangles of the mesh's simpler copy (first and count are multiples of 3).
+    void AddCasterRange(u32 c, u32 list, const Meshes::Mesh& mesh, u32 first, u32 count, u32 caster,
+                        bool simpler) {
+        if (simpler) {
+            const u32 start = Meshes::ShadowIndex(mesh, first);
+            const u32 end = Meshes::ShadowIndex(mesh, first + count);
+            header.caster_indices[c] += end - start;
+            if (end != start) {
+                AddCasterCommand(c, list, mesh.shadow_first_index + start, end - start, caster);
+            }
+            return;
+        }
+        header.caster_indices[c] += count;
+        AddCasterCommand(c, list, mesh.first_index + first, count, caster);
     }
 
     void AddCasterCommand(u32 c, u32 list, u32 first_index, u32 count, u32 caster) {
@@ -2423,7 +2457,7 @@ public:
     // the mesh's own positions. A chunk past a plane holds only triangles past it, which draw
     // nothing. False, with nothing written, when the world matrix is not affine.
     bool AddCasterChunks(u32 c, u32 list, u32 table, const float* world, const Meshes::Mesh& mesh,
-                         u32 first, u32 count, u32 caster, u32 first_index) {
+                         u32 first, u32 count, u32 caster, bool simpler) {
         constexpr double Rounding = 0x1p-16;
         constexpr u32 MaxRuns = 64;
         if (world[3] != 0.0f || world[7] != 0.0f || world[11] != 0.0f || world[15] != 1.0f) {
@@ -2534,8 +2568,7 @@ public:
         for (u32 run = 0; run < run_count; run++) {
             const u32 start = std::max(first, runs[run][0] * Meshes::ChunkIndices);
             const u32 end = std::min(first + count, runs[run][1] * Meshes::ChunkIndices);
-            header.caster_indices[c] += end - start;
-            AddCasterCommand(c, list, first_index + start, end - start, caster);
+            AddCasterRange(c, list, mesh, start, end - start, caster, simpler);
         }
         return true;
     }

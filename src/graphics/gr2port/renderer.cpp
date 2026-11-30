@@ -2040,6 +2040,10 @@ void Thread::Report() {
         static_cast<double>(meshes.uploaded_bytes) / (1 << 20), meshes.skipped, meshes.bad_indices,
         meshes.missed_unloads, meshes.lost_handles,
         static_cast<double>(meshes.indices_held) / (1 << 20), meshes.index_capacity >> 20);
+    LOG_INFO(Render_Vulkan,
+             "GR2port far shadow copies: {:.1f}M of the copied meshes' {:.1f}M indices kept",
+             static_cast<double>(meshes.shadow_indices) / 1e6,
+             static_cast<double>(meshes.shadow_source_indices) / 1e6);
     LOG_INFO(
         Render_Vulkan,
         "GR2port textures: per frame {:.0f} draws with a colour texture not converted; {} "
