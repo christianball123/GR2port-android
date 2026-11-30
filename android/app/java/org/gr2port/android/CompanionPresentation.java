@@ -5,163 +5,155 @@ package org.gr2port.android;
 
 import android.app.Presentation;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.RadialGradient;
-import android.graphics.Rect;
+import android.graphics.Matrix;
 import android.graphics.RectF;
-import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.StateListDrawable;
-import android.graphics.fonts.Font;
-import android.graphics.fonts.FontFamily;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.SpannableString;
 import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
-import android.text.TextPaint;
 import android.text.TextUtils;
-import android.util.TypedValue;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.view.Display;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
-import android.view.ViewGroup;
+import android.view.ViewConfiguration;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
-import android.widget.LinearLayout;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.ProgressBar;
-import android.content.res.ColorStateList;
-import java.io.IOException;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 final class CompanionPresentation extends Presentation {
-    private static final int COMPACT_WIDTH = 388;
-    private static final int INK = 0xff100e0d;
-    private static final int PAPER = 0xfffff4d6;
-    private static final int GOLD = 0xfff1ce7a;
-    private static final int MUTED = 0xffc7b69c;
-    private static final int PANEL = 0xff242018;
-    private static final int EDGE = 0xff9a7840;
-    private static final int PINK = 0xffff71a7;
-    private static final int TEAL = 0xff78ded6;
-    private static final int FOCUS = 0xffa0e2ff;
-    private static final int SELECT_GOLD = 0xffdeb169;
-    private static final Typeface SYSTEM_TEXT = Typeface.create("sans-serif", Typeface.NORMAL);
-    private static final Typeface SYSTEM_BOLD = Typeface.create("sans-serif-medium", Typeface.NORMAL);
-    private static final Typeface SYSTEM_HEADING = Typeface.create("sans-serif-black", Typeface.NORMAL);
+    private static final int MAP_TAB = 0, MISSIONS_TAB = 1, GEAR_TAB = 2, CAMERA_TAB = 3;
+    private static final String[] TAB_LABELS = {"Map", "Missions", "Gear", "Camera"};
+    private static final String[] TAB_SYMBOLS = {"⟐", "☷", "◇", "▣"};
+    private static final int INK = 0xff111019;
+    private static final int BAR = 0xff15121d;
+    private static final int PANEL = 0xff191722;
+    private static final int SELECTED = 0xff302137;
+    private static final int PAPER = 0xfffff4dd;
+    private static final int MUTED = 0xffc2b7cb;
+    private static final int GOLD = 0xfff0ca79;
+    private static final int EDGE = 0xff514355;
+    private static final int CONTROL_EDGE = 0xff776681;
+    private static final int PINK = 0xfff6529b;
+    private static final Typeface TEXT = Typeface.create("sans-serif", Typeface.NORMAL);
+    private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    private static final Typeface HEADING = Typeface.create("sans-serif-black", Typeface.NORMAL);
+    private static final int CAMERA = 5, HIDE = 6, ROLL = 8, CAPTURE = 9;
+    private static final int MAP_LEFT = 10, MAP_RIGHT = 11, MAP_UP = 12, MAP_DOWN = 13,
+            MAP_ZOOM_OUT = 14, MAP_ZOOM_IN = 15, MAP_SELECT = 16, MAP_BACK = 17,
+            MAP_MENU = 18, MAP_WORLD = 19, MAP_CENTER = 20, MAP_FIND_OBJECTIVE = 21;
+    private static final int STATE_CAMERA = 4, STATE_VIEWFINDER_HIDDEN = 8, STATE_BUSY = 16,
+            STATE_NATIVE_MAP = 32, STATE_COMPANION_MAP = 64, STATE_WAYPOINT_SET = 128,
+            STATE_MAP_WORLD = 256, STATE_MAP_FOLLOWING = 512, STATE_MAP_MENU = 1024,
+            STATE_DISTRICT_READY = 2048;
+    private static final long MAP_TIMEOUT_MS = 3000;
+    private static final long JOURNAL_INTERVAL_MS = 250;
+    private static final long CAMERA_INTERVAL_MS = 1000;
+    private static final Pattern MISSION_CODE = Pattern.compile("^(eps|ep|sm|cm|dm)([0-9]+).*$");
+    private static final String[] SHAPES = {"Circle", "Crescent", "Triangle"};
+    private static final String[] SHAPE_SYMBOLS = {"○", "☾", "△"};
     private static final String[] UPGRADE_KEYS = {"Combat", "Dodge", "GravityKick", "Grab", "Slider", "SpecialAtk"};
     private static final String[] UPGRADE_NAMES = {
             "Fighting Skill", "Evasion", "Gravity Kick", "Stasis Field", "Gravity Slide", "Special Attacks"};
-    private static final int[] UPGRADE_COLORS = {PINK, 0xffffb958, 0xffe594ff, 0xffffb958, PINK, 0xffe594ff};
-    private static final String[] SHAPES = {"Circle", "Crescent", "Triangle"};
-    private static final int MAP = 3, MENU = 4, CAMERA = 5, HIDE = 6, COLLECTION = 7, ROLL = 8, CAPTURE = 9;
+    private static final String[] UPGRADE_DETAILS = {
+            "Ground attacks and combos", "Dodging enemy attacks", "Kicks while shifting gravity",
+            "Grabbing and throwing objects", "Sliding under shifted gravity", "Attacks that use the special gauge"};
+    private static final int ART_COLORS = 5, STONE_ART = 2, UPGRADE_ART = STONE_ART + 3 * ART_COLORS;
+
     private static native int nativeState();
     private static native String nativeMetrics();
     private static native String nativeJournal();
     private static native void nativeSetActive(boolean active);
     private static native byte[] nativeTalismanText();
     private static native byte[] nativeMissionText();
-    private static native byte[] nativeMapTile(String area);
     private static native byte[][] nativeMenuArt();
-    private static native byte[][] nativeMenuFonts();
     private static native boolean nativeAction(int action);
-    private static native byte[] nativeTrophies();
     private static native long nativeRequestPreview();
     private static native byte[] nativePreview(long request);
+    private static native void nativeSetMapRequested(boolean requested);
+    private static native long nativeRequestMapFrame();
+    private static native byte[] nativeMapFrame(long request);
+    private static native boolean nativeMapDrag(float x, float y, boolean active);
+    private static native boolean nativeMapTap(float x, float y, float radius);
+    private static native long nativeRequestMissionWaypoint(String mission, boolean clear);
+    private static native int nativeMissionWaypointResult(long request);
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final Button[] tabs = new Button[4];
-    private Button cameraTab, trophiesTab;
-    private final Button[] styles = new Button[3];
-    private final String[] styleNames = {"Normal", "Lunar", "Jupiter"};
-    private LinearLayout root;
-    private LinearLayout body;
+    private final ExecutorService frameWorker = Executors.newSingleThreadExecutor();
+    private final Button[] tabs = new Button[TAB_LABELS.length];
+    private LinearLayout root, mapPanel, body, liveJournal;
     private ScrollView scroll;
-    private TextView status;
-    private final TextView[] metricValues = new TextView[3];
-    private final ProgressBar[] metricBars = new ProgressBar[3];
-    private TextView gems;
-    private TextView cameraStatus;
-    private TextView mapStatus;
-    private ImageView mapImage;
-    private Button mapCapture;
-    private final Bitmap[] referenceImages = new Bitmap[4];
-    private final String[] referenceNames = {"Map", "Missions", "Talismans", "Power Up"};
-    private final String[] referenceMessages = {
-            "Open the map, then capture its view here.",
-            "Open the game menu and select missions, then capture the view.",
-            "Open the game menu and select talismans, then capture the view.",
-            "Open the game menu and select upgrades, then capture the view."
-    };
-    private int journalSection = 1;
-    private int requestedReference;
-    private long mapRequest;
-    private long mapRequestTime;
-    private boolean previewLoading;
-    private Button cameraButton, hideButton, collectionButton, rollButton, captureButton, mapButton, journalMenuButton;
-    private int tab;
+    private TextView areaStatus, mapRegion, mapContext, mapMission, mapFollow, nativeMapStatus;
+    private TextView waypointConfirmation, journalStatus, gemsValue;
+    private HeaderGauge healthGauge, gravityGauge, specialGauge;
+    private int liveGems = -1;
+    private String metricPayload;
+    private Button worldMapButton, quickMenuButton, zoomInButton, zoomOutButton, centerMapButton, selectMapButton;
+    private NativeMapView nativeMapView;
+    private ImageView cameraPreview;
+    private TextView cameraPreviewStatus, cameraStatus;
+    private Button cameraButton, hideButton, rollButton, captureButton;
+    private int tab = MAP_TAB;
     private int gameState = -1;
     private boolean stopped;
-    private boolean trophyLoading;
-    private JSONArray trophies;
-    private String trophyError;
-    private long lastTrophyRefresh;
+    private boolean nativeMapVisible, nativeMapLoading;
+    private long nativeMapRequest, nativeMapRequestTime, nativeMapFrameTime;
+    private long objectiveUntil;
+    private boolean objectiveReturning;
+    private long nextJournalSample;
+    private long cameraRequest, cameraRequestTime, nextCameraFrame;
+    private boolean cameraLoading;
+    private String area = "";
     private JSONObject journal = new JSONObject();
     private String journalPayload = "{}";
     private boolean journalLive;
-    private LinearLayout liveJournal;
-    private PositionView positionView;
-    private TextView areaStatus;
-    private TextView mapMission;
-    private TextView journalStatus;
-    private final ArrayList<float[]> trail = new ArrayList<>();
-    private String trailArea = "";
-    private String area = "", background = "";
-    private float[] currentPosition;
-    private float[] backgroundPosition;
-    private final LinkedHashMap<String, MapTile> mapTiles = new LinkedHashMap<>(8, .75f, true) {
-        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, MapTile> eldest) {
-            return size() > 6;
-        }
-    };
-    private boolean tileLoading;
     private String trackedMission = "";
-    private int inventoryPage;
-    private int selectedSlot;
-    private int selectedUpgrade;
-    private boolean equippedOnly;
-    private JSONObject skillText, missionText;
-    private boolean missionLoading;
-    private long missionRetry;
-    private boolean skillLoading;
-    private long skillRetry;
-    private MenuArt menuArt;
-    private Typeface menuText = SYSTEM_TEXT, menuBold = SYSTEM_BOLD, menuHeading = SYSTEM_HEADING;
-    private boolean artLoading;
-    private long artRetry;
+    private String missionWaypointMessage = "";
+    private long missionWaypointRequest, missionWaypointUntil;
+    private boolean clearingMissionWaypoint;
+    private boolean powerUp;
+    private int selectedTalisman, selectedUpgrade;
+    private JSONObject missionText, skillText;
+    private Bitmap[] gearArt;
+    private boolean missionLoading, skillLoading, artLoading;
+    private long missionRetry, skillRetry, artRetry;
 
     CompanionPresentation(Context context, Display display) {
         super(context, display, android.R.style.Theme_Material_NoActionBar);
@@ -173,95 +165,138 @@ final class CompanionPresentation extends Presentation {
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(INK));
             window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON |
-                    WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
             window.getDecorView().setSystemUiVisibility(
                     View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         }
-        root = vertical();
-        root.setBackground(menuGround());
-        root.setPadding(dp(12), dp(6), dp(12), dp(6));
-        status = label("Waiting for game", 14, MUTED, false);
-        status.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        LinearLayout gauges = horizontal();
-        String[] gaugeNames = {"Life", "Gravity", "Special"};
-        int[] gaugeColors = {0xffb9db87, TEAL, PINK};
-        for (int i = 0; i < gaugeNames.length; i++) {
-            LinearLayout gauge = vertical();
-            TextView title = label(gaugeNames[i], 13, MUTED, true);
-            title.setPadding(0, 0, 0, 0);
-            gauge.addView(title);
-            metricValues[i] = label("—", 15, PAPER, false);
-            metricValues[i].setPadding(0, 0, 0, dp(3));
-            gauge.addView(metricValues[i]);
-            metricBars[i] = new ProgressBar(getContext(), null, android.R.attr.progressBarStyleHorizontal);
-            metricBars[i].setMax(1000);
-            metricBars[i].setProgressTintList(ColorStateList.valueOf(gaugeColors[i]));
-            metricBars[i].setProgressBackgroundTintList(ColorStateList.valueOf(PANEL));
-            gauge.addView(metricBars[i], new LinearLayout.LayoutParams(-1, dp(4)));
-            gauges.addView(gauge, weighted());
-        }
-        LinearLayout wallet = vertical();
-        TextView walletTitle = label("Gems", 13, MUTED, true);
-        walletTitle.setPadding(0, 0, 0, 0);
-        walletTitle.setGravity(Gravity.END);
-        wallet.addView(walletTitle);
-        gems = label("—", 17, PINK, true);
-        gems.setPadding(0, 0, 0, 0);
-        gems.setTypeface(menuHeading);
-        gems.setGravity(Gravity.END);
-        wallet.addView(gems);
-        gauges.addView(wallet, weighted());
-        root.addView(gauges);
-        LinearLayout nav = horizontal();
-        boolean compactNav = compactWidth() < COMPACT_WIDTH;
-        for (int i = 0; i < referenceNames.length; i++) {
-            if (compactNav && i == 2) {
-                root.addView(nav);
-                nav = horizontal();
-            }
-            final int index = i;
-            tabs[i] = button(referenceNames[i], () -> {
-                if (index != 0) journalSection = index;
-                showPage(index == 0 ? 0 : 1);
-            });
-            tabs[i].setTextSize(16);
-            nav.addView(tabs[i], weighted());
-        }
-        root.addView(nav);
+        root = column();
+        root.setBackgroundColor(INK);
+        createHeader();
+        rule(root);
+
+        FrameLayout content = new FrameLayout(getContext());
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        createMapPanel();
+        content.addView(mapPanel, new FrameLayout.LayoutParams(-1, -1));
         scroll = new ScrollView(getContext());
         scroll.setFillViewport(true);
-        scroll.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
-            if (b - t != oldB - oldT) fitMapToViewport();
-        });
-        body = vertical();
-        body.setPadding(0, dp(3), 0, dp(8));
+        body = column();
+        int padding = dp(compact() ? 16 : 24);
+        body.setPadding(padding, dp(16), padding, dp(16));
+        body.setBackground(gradient(0xff201c2c, INK));
         scroll.addView(body);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        line(root, 2);
-        root.addView(status);
-        LinearLayout footer = horizontal();
-        for (int i = 0; i < styles.length; i++) {
-            final int action = i;
-            styles[i] = button(styleNames[i], () -> send(action));
-            styles[i].setTextSize(14);
-            footer.addView(styles[i], weighted());
+        content.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+
+        rule(root);
+        LinearLayout nav = horizontal();
+        nav.setBackgroundColor(BAR);
+        for (int i = 0; i < tabs.length; i++) {
+            final int page = i;
+            tabs[i] = button("", () -> showPage(page));
+            tabs[i].setMinHeight(dp(54));
+            tabs[i].setMinimumHeight(dp(54));
+            tabs[i].setTextSize(13);
+            tabs[i].setContentDescription(TAB_LABELS[i]);
+            nav.addView(tabs[i], weight());
         }
-        if (compactNav) {
-            root.addView(footer);
-            footer = horizontal();
-        }
-        cameraTab = button("Camera", () -> showPage(2));
-        trophiesTab = button("Trophies", () -> showPage(3));
-        cameraTab.setTextSize(14);
-        trophiesTab.setTextSize(14);
-        footer.addView(cameraTab, weighted());
-        footer.addView(trophiesTab, weighted());
-        root.addView(footer);
+        root.addView(nav);
         setContentView(root);
-        showPage(0);
+        showPage(MAP_TAB);
+    }
+
+    private void createHeader() {
+        LinearLayout brand = horizontal();
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        brand.setMinimumHeight(dp(40));
+        brand.setPadding(dp(compact() ? 8 : 16), dp(4), dp(compact() ? 8 : 16), dp(4));
+        brand.setBackgroundColor(BAR);
+        if (!compact()) {
+            TextView name = label("◇   Gravity Rush 2", 15, PAPER);
+            name.setTypeface(Typeface.create(HEADING, Typeface.ITALIC));
+            name.setMaxLines(1);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            brand.addView(name, weight());
+        }
+        LinearLayout primary = horizontal();
+        boolean wrap = availableWidth() < 270;
+        LinearLayout secondary = wrap ? horizontal() : primary;
+        healthGauge = new HeaderGauge(primary, "Health", 0xffa8d48a);
+        gravityGauge = new HeaderGauge(primary, "Gravity", 0xff78ded6);
+        specialGauge = new HeaderGauge(secondary, "Special", PINK);
+        LinearLayout wallet = headerStat(secondary, "Gems");
+        gemsValue = headerLabel("—", 13, GOLD);
+        gemsValue.setTypeface(MEDIUM);
+        wallet.addView(gemsValue);
+        LinearLayout stats = primary;
+        if (wrap) {
+            stats = column();
+            stats.addView(primary);
+            append(stats, secondary, 4);
+        }
+        brand.addView(stats, compact() ? new LinearLayout.LayoutParams(-1, -2)
+                : new LinearLayout.LayoutParams(dp(312), -2));
+        updateHeaderGems();
+        root.addView(brand);
+    }
+
+    private LinearLayout headerStat(LinearLayout row, String name) {
+        LinearLayout stat = column();
+        stat.setPadding(dp(5), 0, dp(5), 0);
+        stat.setScreenReaderFocusable(true);
+        stat.addView(headerLabel(name, 11, MUTED));
+        row.addView(stat, weight());
+        return stat;
+    }
+
+    private TextView headerLabel(String text, int size, int color) {
+        TextView value = label(text, size, color);
+        value.setPadding(0, 0, 0, 0);
+        value.setIncludeFontPadding(false);
+        return value;
+    }
+
+    private final class HeaderGauge {
+        private final LinearLayout stat;
+        private final TextView value;
+        private final ProgressBar progress;
+        private final String name;
+
+        HeaderGauge(LinearLayout row, String name, int color) {
+            this.name = name;
+            stat = headerStat(row, name);
+            value = headerLabel("—", 13, PAPER);
+            value.setTypeface(MEDIUM);
+            stat.addView(value);
+            progress = new ProgressBar(getContext(), null, android.R.attr.progressBarStyleHorizontal);
+            progress.setMax(100);
+            progress.setProgressTintList(ColorStateList.valueOf(color));
+            progress.setProgressBackgroundTintList(ColorStateList.valueOf(EDGE));
+            LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(-1, dp(2));
+            space.topMargin = dp(2);
+            stat.addView(progress, space);
+            update(-1, -1, false);
+        }
+
+        void update(double current, double maximum, boolean showCapacity) {
+            boolean valid = Double.isFinite(current) && Double.isFinite(maximum) && current >= 0 && maximum > 0;
+            int percent = valid ? (int) Math.round(Math.min(1, current / maximum) * 100) : 0;
+            String shown = !valid ? "—" : showCapacity
+                    ? Math.round(current) + "/" + Math.round(maximum) : percent + "%";
+            if (!shown.contentEquals(value.getText()) || stat.getContentDescription() == null) {
+                setText(value, shown);
+                setStatDescription(stat, name, valid ? shown : "unavailable");
+            }
+            progress.setProgress(percent);
+        }
+    }
+
+    private static void setStatDescription(LinearLayout stat, String name, String value) {
+        stat.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        stat.setContentDescription(name + ", " + value);
+        for (int i = 0; i < stat.getChildCount(); i++) {
+            stat.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
     }
 
     @Override protected void onStart() {
@@ -270,1466 +305,1215 @@ final class CompanionPresentation extends Presentation {
         if (window != null) window.setLayout(-1, -1);
         try {
             nativeSetActive(true);
-        } catch (UnsatisfiedLinkError unavailable) {
-            showStatus("Companion unavailable");
-        }
+            nativeSetMapRequested(tab == MAP_TAB);
+        } catch (UnsatisfiedLinkError ignored) { }
         handler.post(poll);
     }
 
     @Override protected void onStop() {
         stopped = true;
         try {
+            nativeSetMapRequested(false);
             nativeSetActive(false);
         } catch (UnsatisfiedLinkError ignored) { }
         handler.removeCallbacksAndMessages(null);
         worker.shutdownNow();
+        frameWorker.shutdownNow();
         super.onStop();
     }
 
     private final Runnable poll = new Runnable() {
         @Override public void run() {
             if (stopped) return;
-            final int previousState = gameState;
+            int previousState = gameState;
+            long now = SystemClock.elapsedRealtime();
             try {
                 gameState = nativeState();
-                updateJournal(nativeJournal());
-                updateMetrics(nativeMetrics());
+                boolean mapOpen = tab == MAP_TAB && state(STATE_NATIVE_MAP);
+                boolean keepFrame = tab == MAP_TAB && gameState >= 0 && nativeMapFrameTime != 0 &&
+                        now - nativeMapFrameTime < MAP_TIMEOUT_MS;
+                setNativeMapVisible(mapOpen || keepFrame);
+                if (tab == MAP_TAB) {
+                    updateMapFrameState();
+                    if (mapOpen) pollNativeMap(now);
+                    pollMapObjective(now);
+                }
+                if (now >= nextJournalSample) {
+                    nextJournalSample = now + JOURNAL_INTERVAL_MS;
+                    updateJournal(nativeJournal());
+                    updateMetrics(gameState >= 0 ? nativeMetrics() : null);
+                    if (gameState >= 0) loadPageAssets(now);
+                }
+                pollMissionWaypoint(now);
+                if (tab == CAMERA_TAB && gameState >= 0) pollCamera(now);
             } catch (UnsatisfiedLinkError unavailable) {
                 gameState = -1;
+                setNativeMapVisible(false);
                 updateMetrics(null);
-                updateJournal(null);
             }
             if (previousState != gameState) updateState();
-            if (tab == 0) updateMap();
-            if (tab == 0 || (tab == 1 && journalSection == 1)) loadMissionText();
-            if (tab == 1 && journalSection == 2) loadSkillText();
-            if (gameState >= 0 && menuArt == null && !artLoading &&
-                    android.os.SystemClock.elapsedRealtime() >= artRetry) loadMenuArt();
-            pollPreview();
-            if (tab == 3 && gameState >= 0 &&
-                    android.os.SystemClock.elapsedRealtime() - lastTrophyRefresh > 10000) refreshTrophies();
-            handler.postDelayed(this, 250);
+            handler.postDelayed(this, nativeMapVisible ? 16 : 125);
         }
     };
 
-    private static final class MenuArt {
-        static final int COLORS = 5;
-        static final int UPGRADE_OFFSET = 2 + 3 * COLORS;
-        static final int RIBBON_OFFSET = UPGRADE_OFFSET + UPGRADE_KEYS.length;
-        static final int BACKDROP_OFFSET = RIBBON_OFFSET + 2;
-        static final int COMMAND_OFFSET = BACKDROP_OFFSET + 2;
-        static final int COUNT = COMMAND_OFFSET + 2;
-        final Bitmap[] images;
-
-        MenuArt(byte[][] pngs) {
-            images = new Bitmap[pngs.length];
-            for (int i = 0; i < pngs.length; i++) {
-                byte[] png = pngs[i];
-                if (png != null) images[i] = BitmapFactory.decodeByteArray(png, 0, png.length);
-            }
-        }
-
-        Bitmap chart() { return images[0]; }
-        Bitmap pointer() { return images[1]; }
-        Bitmap stone(int shape, int color) { return images[2 + shape * COLORS + color]; }
-        Bitmap upgrade(int category) { return images[UPGRADE_OFFSET + category]; }
-        Bitmap ribbon(boolean selected) { return images[RIBBON_OFFSET + (selected ? 1 : 0)]; }
-        Bitmap goldSweep() { return images[BACKDROP_OFFSET]; }
-        Bitmap stars() { return images[BACKDROP_OFFSET + 1]; }
-        Bitmap command(boolean selected) { return images[COMMAND_OFFSET + (selected ? 1 : 0)]; }
+    private boolean state(int flag) {
+        return gameState >= 0 && (gameState & flag) != 0;
     }
 
-    private void loadMenuArt() {
-        artLoading = true;
-        worker.execute(() -> {
-            MenuArt art = null;
+    private void createMapPanel() {
+        mapPanel = column();
+        LinearLayout header = horizontal();
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(16), dp(5), dp(9), dp(5));
+        LinearLayout titles = column();
+        areaStatus = heading("Map", 27);
+        areaStatus.setMaxLines(2);
+        titles.addView(areaStatus);
+        mapRegion = label("", 12, MUTED);
+        titles.addView(mapRegion);
+        header.addView(titles, weight());
+        worldMapButton = button("World", () -> mapAction(state(STATE_MAP_WORLD) ? MAP_BACK : MAP_WORLD));
+        quickMenuButton = button(compact() ? "☰" : "☰  Quick menu",
+                () -> mapAction(state(STATE_MAP_MENU) ? MAP_BACK : MAP_MENU));
+        header.addView(worldMapButton, spacedButton());
+        header.addView(quickMenuButton, spacedButton());
+        mapPanel.addView(header);
+        rule(mapPanel);
+
+        FrameLayout picture = new FrameLayout(getContext());
+        picture.setBackgroundColor(0xff09090f);
+        nativeMapView = new NativeMapView();
+        picture.addView(nativeMapView, new FrameLayout.LayoutParams(-1, -1));
+        nativeMapStatus = label("Waiting for game data", 15, MUTED);
+        nativeMapStatus.setGravity(Gravity.CENTER);
+        nativeMapStatus.setBackgroundColor(INK);
+        picture.addView(nativeMapStatus, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout controls = column();
+        zoomInButton = mapControl(controls, "+", "Zoom in", MAP_ZOOM_IN);
+        zoomOutButton = mapControl(controls, "−", "Zoom out", MAP_ZOOM_OUT);
+        centerMapButton = mapControl(controls, "◎", "Center on Kat", MAP_CENTER);
+        selectMapButton = mapControl(controls, "✓", "Select district", MAP_SELECT);
+        FrameLayout.LayoutParams controlSpace = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        controlSpace.setMargins(dp(8), dp(8), dp(8), 0);
+        picture.addView(controls, controlSpace);
+
+        mapFollow = overlayLabel("", 12, PAPER);
+        FrameLayout.LayoutParams followSpace = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        followSpace.setMargins(dp(10), 0, dp(10), dp(10));
+        picture.addView(mapFollow, followSpace);
+        waypointConfirmation = overlayLabel("Waypoint set", 15, GOLD);
+        waypointConfirmation.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        FrameLayout.LayoutParams noticeSpace = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        noticeSpace.setMargins(dp(10), 0, dp(10), dp(10));
+        picture.addView(waypointConfirmation, noticeSpace);
+        mapPanel.addView(picture, new LinearLayout.LayoutParams(-1, 0, 1));
+        rule(mapPanel);
+
+        LinearLayout strip = horizontal();
+        strip.setGravity(Gravity.CENTER_VERTICAL);
+        strip.setBackgroundColor(BAR);
+        strip.setPadding(dp(16), dp(4), dp(9), dp(4));
+        LinearLayout context = column();
+        mapContext = label("", 12, GOLD);
+        context.addView(mapContext);
+        mapMission = label("", 16, PAPER);
+        mapMission.setTypeface(MEDIUM);
+        mapMission.setMaxLines(2);
+        mapMission.setEllipsize(TextUtils.TruncateAt.END);
+        context.addView(mapMission);
+        strip.addView(context, weight());
+        strip.addView(button("Mission details", () -> showPage(MISSIONS_TAB)), spacedButton());
+        mapPanel.addView(strip);
+    }
+
+    private Button mapControl(LinearLayout controls, String glyph, String description, int action) {
+        Button control = button(glyph, () -> mapAction(action));
+        control.setTextSize(21);
+        control.setContentDescription(description);
+        LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(dp(48), -2);
+        space.bottomMargin = dp(5);
+        controls.addView(control, space);
+        return control;
+    }
+
+    private void updateMapFrameState() {
+        boolean world = state(STATE_MAP_WORLD);
+        boolean inMenu = state(STATE_MAP_MENU);
+        boolean hasFrame = nativeMapFrameTime != 0;
+        boolean controls = hasFrame && state(STATE_NATIVE_MAP);
+        if (controls || !hasFrame) nativeMapView.setCropHeader(state(STATE_COMPANION_MAP) && !world);
+        worldMapButton.setEnabled(controls && !inMenu);
+        quickMenuButton.setEnabled(controls && !world);
+        zoomInButton.setEnabled(controls && !inMenu);
+        zoomOutButton.setEnabled(controls && !inMenu);
+        centerMapButton.setEnabled(controls && state(STATE_COMPANION_MAP) && !inMenu);
+        selectMapButton.setVisibility(world ? View.VISIBLE : View.GONE);
+        selectMapButton.setEnabled(controls);
+        waypointConfirmation.setVisibility(hasFrame && state(STATE_WAYPOINT_SET) ? View.VISIBLE : View.GONE);
+        if (!hasFrame) {
+            setText(nativeMapStatus, gameState < 0 ? "Waiting for game data" : "Waiting for map frame");
+        }
+    }
+
+    private void updateMapHeader() {
+        boolean world = state(STATE_MAP_WORLD);
+        boolean inMenu = state(STATE_MAP_MENU);
+        String region = regionName();
+        setText(areaStatus, world ? "World map" : areaName());
+        setText(mapRegion, world ? region : districtSubtitle(region));
+        mapRegion.setVisibility(mapRegion.length() == 0 ? View.GONE : View.VISIBLE);
+        setText(worldMapButton, world ? "District" : "World");
+        worldMapButton.setContentDescription(world ? "Return to district map" : "World map");
+        setText(quickMenuButton, compact() ? (inMenu ? "×" : "☰") :
+                inMenu ? "Close menu" : "☰  Quick menu");
+        quickMenuButton.setContentDescription(inMenu ? "Close map menu" : "Quick menu");
+        if (!state(STATE_NATIVE_MAP) && nativeMapFrameTime != 0) return;
+        String follow = world || inMenu || !state(STATE_DISTRICT_READY) ? "" :
+                state(STATE_MAP_FOLLOWING) ? "Following Kat" : "Browsing map";
+        setText(mapFollow, follow);
+        mapFollow.setVisibility(follow.isEmpty() || nativeMapFrameTime == 0 ? View.GONE : View.VISIBLE);
+    }
+
+    private void mapAction(int action) {
+        if (nativeMapVisible && gameState >= 0) nativeAction(action);
+    }
+
+    private void showObjective() {
+        showPage(MAP_TAB);
+        objectiveUntil = SystemClock.elapsedRealtime() + MAP_TIMEOUT_MS;
+        objectiveReturning = false;
+    }
+
+    private void pollMapObjective(long now) {
+        if (objectiveUntil == 0) return;
+        if (now >= objectiveUntil) {
+            objectiveUntil = 0;
+        } else if (state(STATE_DISTRICT_READY) && nativeAction(MAP_FIND_OBJECTIVE)) {
+            objectiveUntil = 0;
+        } else if (!objectiveReturning && (state(STATE_MAP_WORLD) || state(STATE_MAP_MENU))) {
+            objectiveReturning = nativeAction(MAP_BACK);
+        }
+    }
+
+    private void setNativeMapVisible(boolean visible) {
+        if (nativeMapVisible == visible) return;
+        nativeMapVisible = visible;
+        nativeMapRequest = 0;
+        nativeMapFrameTime = 0;
+        nativeMapView.clearFrame();
+        nativeMapStatus.setVisibility(View.VISIBLE);
+        updateMapFrameState();
+        updateMapHeader();
+    }
+
+    private void pollNativeMap(long now) {
+        if (nativeMapFrameTime != 0 && now - nativeMapFrameTime >= MAP_TIMEOUT_MS) {
+            nativeMapFrameTime = 0;
+            nativeMapView.clearFrame();
+            nativeMapStatus.setVisibility(View.VISIBLE);
+            updateMapFrameState();
+            updateMapHeader();
+        }
+        if (nativeMapLoading) return;
+        if (nativeMapRequest != 0 && now - nativeMapRequestTime >= 1000) nativeMapRequest = 0;
+        if (nativeMapRequest == 0) {
+            nativeMapRequest = nativeRequestMapFrame();
+            nativeMapRequestTime = now;
+            if (nativeMapRequest == 0) return;
+        }
+        long request = nativeMapRequest;
+        nativeMapLoading = true;
+        frameWorker.execute(() -> {
+            Bitmap bitmap = null;
             try {
-                byte[][] pngs = nativeMenuArt();
-                if (pngs != null && pngs.length == MenuArt.COUNT) {
-                    art = new MenuArt(pngs);
+                byte[] bytes = nativeMapFrame(request);
+                if (bytes != null && bytes.length >= 8) {
+                    ByteBuffer buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+                    int width = buffer.getInt(), height = buffer.getInt();
+                    if (width > 0 && height > 0 && (long) width * height * 4 == buffer.remaining()) {
+                        bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                        bitmap.copyPixelsFromBuffer(buffer);
+                    }
                 }
             } catch (RuntimeException | UnsatisfiedLinkError ignored) { }
-            Typeface[] fonts = loadMenuFonts();
-            MenuArt result = art;
+            Bitmap result = bitmap;
             handler.post(() -> {
-                if (stopped) return;
-                artLoading = false;
-                menuArt = result;
-                artRetry = android.os.SystemClock.elapsedRealtime() + 30000;
-                if (fonts != null) {
-                    menuText = fonts[0] != null ? fonts[0] : SYSTEM_TEXT;
-                    menuBold = fonts[1] != null ? fonts[1] : SYSTEM_BOLD;
-                    menuHeading = fonts[2] != null ? fonts[2] : SYSTEM_HEADING;
+                nativeMapLoading = false;
+                if (stopped || !nativeMapVisible || nativeMapRequest != request || result == null) return;
+                nativeMapRequest = 0;
+                boolean first = nativeMapFrameTime == 0;
+                nativeMapFrameTime = SystemClock.elapsedRealtime();
+                nativeMapStatus.setVisibility(View.GONE);
+                nativeMapView.showFrame(result);
+                if (first) {
+                    updateMapFrameState();
+                    updateMapHeader();
                 }
-                if (menuArt != null) {
-                    root.setBackground(new LayerDrawable(new Drawable[]{menuGround(),
-                            new MenuBackdrop(menuArt.goldSweep(), menuArt.stars())}));
-                }
-                refreshMenuStyle(root);
-                updateState();
-                if (positionView != null) positionView.invalidate();
-                if (liveJournal != null && journalSection != 1) renderLiveJournal();
             });
         });
     }
 
-    private static Typeface[] loadMenuFonts() {
-        byte[][] assets;
-        try {
-            assets = nativeMenuFonts();
-        } catch (RuntimeException | UnsatisfiedLinkError unavailable) {
-            return null;
-        }
-        if (assets == null || assets.length != 3) return null;
-        Typeface[] fonts = new Typeface[assets.length];
-        for (int i = 0; i < assets.length; i++) {
-            if (assets[i] == null) continue;
-            try {
-                ByteBuffer buffer = ByteBuffer.allocateDirect(assets[i].length);
-                buffer.put(assets[i]).rewind();
-                Font font = new Font.Builder(buffer).build();
-                FontFamily family = new FontFamily.Builder(font).build();
-                fonts[i] = new Typeface.CustomFallbackBuilder(family).setStyle(font.getStyle()).build();
-            } catch (IOException | RuntimeException ignored) { }
-        }
-        return fonts;
-    }
+    private final class NativeMapView extends ImageView {
+        private final ScaleGestureDetector zoom;
+        private final int touchSlop;
+        private final RectF frameBounds = new RectF();
+        private final Matrix placement = new Matrix();
+        private float lastX, lastY, scale = 1, croppedTop;
+        private boolean singleTouch, dragging, moved, cropHeader;
 
-    private void refreshMenuStyle(View view) {
-        if (view instanceof TextView) {
-            TextView text = (TextView) view;
-            Typeface previous = text.getTypeface();
-            if (previous == SYSTEM_HEADING) text.setTypeface(menuHeading);
-            else if (previous == SYSTEM_BOLD) text.setTypeface(menuBold);
-            else if (previous == SYSTEM_TEXT) text.setTypeface(menuText);
-            view.invalidate();
-        } else if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) refreshMenuStyle(group.getChildAt(i));
-        }
-    }
-
-    private void updateMetrics(String payload) {
-        float[] values = null;
-        String area = "", background = "";
-        backgroundPosition = null;
-        if (payload != null) {
-            try {
-                JSONObject snapshot = new JSONObject(payload);
-                area = snapshot.optString("area", "");
-                background = snapshot.optString("background", "");
-                JSONArray position = snapshot.optJSONArray("backgroundPosition");
-                if (position != null && position.length() == 2) {
-                    backgroundPosition = new float[]{
-                            (float) position.getDouble(0), (float) position.getDouble(1)};
+        NativeMapView() {
+            super(CompanionPresentation.this.getContext());
+            setScaleType(ScaleType.MATRIX);
+            touchSlop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+            setContentDescription("Game map. Tap a marker to set a waypoint, drag to browse, or pinch to zoom.");
+            zoom = new ScaleGestureDetector(getContext(), new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override public boolean onScaleBegin(ScaleGestureDetector detector) {
+                    endDrag();
+                    scale = 1;
+                    return true;
                 }
-                JSONArray metrics = snapshot.getJSONArray("values");
-                if (metrics.length() == 10) {
-                    values = new float[10];
-                    for (int i = 0; i < 10; i++) values[i] = (float)metrics.getDouble(i);
+
+                @Override public boolean onScale(ScaleGestureDetector detector) {
+                    scale *= detector.getScaleFactor();
+                    if ((scale > 1.12f || scale < .89f) &&
+                            nativeAction(scale > 1 ? MAP_ZOOM_IN : MAP_ZOOM_OUT)) scale = 1;
+                    return true;
                 }
-            } catch (org.json.JSONException invalid) {
-                values = null;
-                area = "";
-                background = "";
-            }
+            });
         }
-        String areaKey = area.isEmpty() ? "" : background + "/" + area;
-        if (!areaKey.equals(trailArea)) {
-            trailArea = areaKey;
-            trail.clear();
-        }
-        this.area = area;
-        this.background = background;
-        boolean available = values != null && values.length >= 6;
-        float[] current = available ? new float[]{values[0], values[2], values[3]} : new float[]{-1, -1, -1};
-        float[] maximum = available ? new float[]{values[1], 100, values[4]} : new float[]{0, 0, 0};
-        for (int i = 0; i < metricBars.length; i++) {
-            boolean valid = current[i] >= 0 && maximum[i] > 0;
-            metricValues[i].setText(valid ? Math.round(current[i]) + " / " + Math.round(maximum[i]) : "—");
-            metricValues[i].setContentDescription(valid ? null : "Unavailable");
-            metricBars[i].setProgress(valid ? Math.round(1000 * Math.min(1, current[i] / maximum[i])) : 0);
-            metricBars[i].setAlpha(valid ? 1f : 0.45f);
-        }
-        boolean hasGems = available && values[5] >= 0;
-        gems.setText(hasGems ? String.format(Locale.US, "%,d", (int)values[5]) : "—");
-        gems.setContentDescription(hasGems ? null : "Unavailable");
-        currentPosition = available && values[6] == 1 && !trailArea.isEmpty()
-                ? new float[]{values[7], values[8], values[9]} : null;
-        if (currentPosition != null) {
-            float[] last = trail.isEmpty() ? null : trail.get(trail.size() - 1);
-            if (last != null && Math.hypot(currentPosition[0] - last[0], currentPosition[2] - last[2]) > 150) {
-                trail.clear();
-                last = null;
-            }
-            if (last == null || Math.hypot(currentPosition[0] - last[0], currentPosition[2] - last[2]) >= 1) {
-                if (trail.size() == 300) trail.remove(0);
-                trail.add(currentPosition);
-            }
-        }
-    }
 
-    private void updateJournal(String payload) {
-        boolean live = payload != null && payload.startsWith("1");
-        payload = payload == null || payload.length() < 2 ? "{}" : payload.substring(1);
-        boolean freshnessChanged = journalLive != live;
-        journalLive = live;
-        if (payload.equals(journalPayload)) {
-            if (freshnessChanged) {
-                updateJournalStatus();
-                updateMapMission();
-            }
-            return;
+        void showFrame(Bitmap frame) {
+            Drawable previous = getDrawable();
+            setImageBitmap(frame);
+            Drawable current = getDrawable();
+            if (previous == null || previous.getIntrinsicWidth() != current.getIntrinsicWidth() ||
+                    previous.getIntrinsicHeight() != current.getIntrinsicHeight()) fitFrame();
         }
-        try {
-            journal = new JSONObject(payload);
-            journalPayload = payload;
-        } catch (org.json.JSONException invalid) {
-            journal = new JSONObject();
-            journalPayload = "{}";
-        }
-        if (liveJournal != null) renderLiveJournal();
-        updateMapMission();
-    }
 
-    private void send(int action) {
-        if (gameState < 0) return;
-        if (!nativeAction(action)) {
-            showStatus("Input unavailable; try again");
-            handler.postDelayed(this::updateState, 2500);
-        } else {
-            gameState |= 16;
-            updateState();
+        void setCropHeader(boolean crop) {
+            if (cropHeader == crop) return;
+            cropHeader = crop;
+            fitFrame();
+        }
+
+        @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+            super.onSizeChanged(width, height, oldWidth, oldHeight);
+            fitFrame();
+        }
+
+        private void fitFrame() {
+            Drawable frame = getDrawable();
+            if (frame == null || getWidth() == 0 || getHeight() == 0) return;
+            int width = frame.getIntrinsicWidth(), height = frame.getIntrinsicHeight();
+            // The Android header replaces the district title drawn in the top of the native frame.
+            float trim = cropHeader ? height * .18f : 0;
+            float fit = Math.min(1.25f * getWidth() / width, getHeight() / (height - trim));
+            croppedTop = (getHeight() - (height - trim) * fit) / 2;
+            placement.setScale(fit, fit);
+            placement.postTranslate((getWidth() - width * fit) / 2,
+                    croppedTop - trim * fit);
+            setImageMatrix(placement);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            if (!cropHeader) {
+                super.onDraw(canvas);
+                return;
+            }
+            int save = canvas.save();
+            canvas.clipRect(0, croppedTop, getWidth(), getHeight());
+            super.onDraw(canvas);
+            canvas.restoreToCount(save);
+        }
+
+        void clearFrame() {
+            endDrag();
+            setImageDrawable(null);
+        }
+
+        private void endDrag() {
+            if (dragging) nativeMapDrag(0, 0, false);
+            singleTouch = false;
+            dragging = false;
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            if (!nativeMapVisible) return false;
+            zoom.onTouchEvent(event);
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    Drawable frame = getDrawable();
+                    if (frame == null) return false;
+                    frameBounds.set(frame.getBounds());
+                    getImageMatrix().mapRect(frameBounds);
+                    if (!frameBounds.contains(event.getX(), event.getY())) return false;
+                    lastX = event.getX();
+                    lastY = event.getY();
+                    singleTouch = true;
+                    moved = false;
+                    break;
+                case MotionEvent.ACTION_UP:
+                    if (singleTouch && !moved && frameBounds.contains(event.getX(), event.getY()) &&
+                            Math.hypot(event.getX() - lastX, event.getY() - lastY) < touchSlop) {
+                        float width = frameBounds.width();
+                        if (nativeMapTap((event.getX() - frameBounds.centerX()) / width,
+                                (event.getY() - frameBounds.centerY()) / width, dp(23) / width)) {
+                            performClick();
+                        }
+                    }
+                    endDrag();
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_POINTER_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    endDrag();
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!singleTouch || zoom.isInProgress() || event.getPointerCount() != 1) break;
+                    float dx = event.getX() - lastX, dy = event.getY() - lastY;
+                    if (!dragging && Math.hypot(dx, dy) < touchSlop) break;
+                    moved = true;
+                    dragging = nativeMapDrag(dx / frameBounds.width(), dy / frameBounds.width(), true);
+                    if (!dragging) {
+                        int action = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? MAP_LEFT : MAP_RIGHT)
+                                                                : (dy > 0 ? MAP_UP : MAP_DOWN);
+                        if (Math.max(Math.abs(dx), Math.abs(dy)) < dp(12) || !nativeAction(action)) break;
+                    }
+                    lastX = event.getX();
+                    lastY = event.getY();
+                    break;
+                default:
+                    break;
+            }
+            return true;
+        }
+
+        @Override public boolean performClick() {
+            return super.performClick();
         }
     }
 
     private void showPage(int index) {
+        if (index != MAP_TAB) {
+            objectiveUntil = 0;
+            setNativeMapVisible(false);
+        }
+        if (index != CAMERA_TAB) cameraRequest = 0;
         tab = index;
+        nextJournalSample = 0;
+        try {
+            nativeSetMapRequested(tab == MAP_TAB && !stopped);
+        } catch (UnsatisfiedLinkError ignored) { }
+        mapPanel.setVisibility(tab == MAP_TAB ? View.VISIBLE : View.GONE);
+        scroll.setVisibility(tab == MAP_TAB ? View.GONE : View.VISIBLE);
         scroll.scrollTo(0, 0);
         body.removeAllViews();
         liveJournal = null;
-        positionView = null;
-        areaStatus = null;
         journalStatus = null;
-        mapMission = null;
+        cameraPreview = null;
         cameraStatus = null;
-        mapStatus = null;
-        mapImage = null;
-        mapCapture = null;
-        journalMenuButton = null;
-        cameraButton = hideButton = collectionButton = rollButton = captureButton = mapButton = null;
-        switch (tab) {
-            case 0:
-                boolean shortScreen = getContext().getResources().getConfiguration().screenHeightDp < 376;
-                int mapGap = dp(shortScreen ? 2 : 5);
-                areaStatus = label("", 17, INK, true);
-                areaStatus.setTypeface(menuHeading);
-                areaStatus.setGravity(Gravity.CENTER);
-                areaStatus.setAccessibilityHeading(true);
-                areaStatus.setBackground(surface(PINK, 0, 14));
-                LinearLayout.LayoutParams areaHeader = new LinearLayout.LayoutParams(-2, -2);
-                areaHeader.gravity = Gravity.CENTER;
-                areaHeader.setMargins(dp(10), 0, dp(10), mapGap);
-                int titlePadding = dp(shortScreen ? 2 : 4);
-                areaStatus.setPadding(dp(12), titlePadding, dp(12), titlePadding);
-                areaStatus.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> fitMapToViewport());
-                body.addView(areaStatus, areaHeader);
-                positionView = new PositionView(getContext());
-                body.addView(positionView, new LinearLayout.LayoutParams(-1, dp(170)));
-                mapMission = label("", 16, PAPER, false);
-                mapMission.setBackground(surface(INK, EDGE, 18));
-                int missionPadding = dp(shortScreen ? 4 : 6);
-                mapMission.setPadding(dp(12), missionPadding, dp(12), missionPadding);
-                LinearLayout.LayoutParams caption = new LinearLayout.LayoutParams(-1, -2);
-                caption.setMargins(0, mapGap, 0, 0);
-                mapMission.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> fitMapToViewport());
-                body.addView(mapMission, caption);
-                updateMap();
-                updateMapMission();
-                renderReference(0);
-                break;
-            case 1:
-                journalStatus = label("", 14, MUTED, false);
-                body.addView(journalStatus);
-                updateJournalStatus();
-                liveJournal = vertical();
-                body.addView(liveJournal);
-                renderLiveJournal();
-                if (journalSection == 1) loadMissionText();
-                if (journalSection == 2) loadSkillText();
-                journalMenuButton = row("Open game menu", () -> send(MENU));
-                break;
-            case 2:
-                heading("Camera");
-                cameraStatus = label("", 17, PAPER, false);
-                body.addView(cameraStatus);
-                cameraButton = row("Camera", () -> send(CAMERA));
-                hideButton = row("Hide viewfinder UI", () -> send(HIDE));
-                LinearLayout photoRow = horizontal();
-                collectionButton = button("Collection", () -> send(COLLECTION));
-                rollButton = button("Picture roll", () -> send(ROLL));
-                photoRow.addView(collectionButton, weighted());
-                photoRow.addView(rollButton, weighted());
-                body.addView(photoRow);
-                captureButton = row("Save screenshot", () -> send(CAPTURE));
-                break;
-            case 3:
-                renderTrophies();
-                refreshTrophies();
-                break;
+        for (int i = 0; i < tabs.length; i++) styleTab(i, i == tab);
+        if (tab == MISSIONS_TAB || tab == GEAR_TAB) {
+            body.addView(heading(TAB_LABELS[tab], 31));
+            rule(body);
+            journalStatus = label("", 13, MUTED);
+            body.addView(journalStatus);
+            liveJournal = column();
+            body.addView(liveJournal);
+            renderLiveJournal();
+        } else if (tab == CAMERA_TAB) {
+            renderCamera();
         }
+        if (!stopped && gameState >= 0) loadPageAssets(SystemClock.elapsedRealtime());
         updateState();
     }
 
-    private void fitMapToViewport() {
-        if (positionView == null || mapMission == null || scroll.getHeight() == 0) return;
-        LinearLayout.LayoutParams header = (LinearLayout.LayoutParams) areaStatus.getLayoutParams();
-        LinearLayout.LayoutParams caption = (LinearLayout.LayoutParams) mapMission.getLayoutParams();
-        int reserved = areaStatus.getHeight() + mapMission.getHeight() +
-                body.getPaddingTop() + body.getPaddingBottom() + header.bottomMargin + caption.topMargin;
-        int height = Math.max(dp(100), Math.min(dp(330), scroll.getHeight() - reserved));
-        ViewGroup.LayoutParams params = positionView.getLayoutParams();
-        if (params.height != height) {
-            params.height = height;
-            positionView.setLayoutParams(params);
+    private void updateState() {
+        updateMapFrameState();
+        updateMapHeader();
+        updateMapMission();
+        updateCameraControls();
+    }
+
+    private void updateMetrics(String payload) {
+        if (TextUtils.equals(payload, metricPayload)) return;
+        metricPayload = payload;
+        JSONArray values = null;
+        if (payload != null) {
+            try {
+                JSONObject metrics = new JSONObject(payload);
+                String name = metrics.optString("area");
+                if (!name.isEmpty() && !name.equals(area)) {
+                    area = name;
+                    updateMapHeader();
+                }
+                values = metrics.optJSONArray("values");
+            } catch (JSONException ignored) { }
+        }
+        healthGauge.update(metric(values, 0), metric(values, 1), true);
+        gravityGauge.update(metric(values, 2), 100, false);
+        specialGauge.update(metric(values, 3), metric(values, 4), false);
+        liveGems = values == null ? -1 : values.optInt(5, -1);
+        updateHeaderGems();
+    }
+
+    private static double metric(JSONArray values, int index) {
+        return values == null ? -1 : values.optDouble(index, -1);
+    }
+
+    private void updateHeaderGems() {
+        int amount = liveGems >= 0 ? liveGems : journal.optInt("gems", -1);
+        boolean recorded = amount >= 0 && liveGems < 0 && !journalLive;
+        String shown = amount < 0 ? "—" : String.format(Locale.US, "%,d", amount);
+        setText(gemsValue, shown);
+        gemsValue.setTextColor(recorded ? MUTED : GOLD);
+        setStatDescription((LinearLayout) gemsValue.getParent(), "Gems",
+                amount < 0 ? "unavailable" : recorded ? shown + " last recorded" : shown);
+    }
+
+    private String areaCode() {
+        int separator = area.indexOf('_');
+        return separator < 0 ? area : area.substring(0, separator);
+    }
+
+    private String areaName() {
+        String code = areaCode();
+        String name = missionText == null ? "" : missionText.optString("area." + code);
+        if (!name.isEmpty()) return name;
+        switch (code) {
+            case "cc": return "Auldnoir";
+            case "ed": return "Pleajeune";
+            case "dt": return "Vendecentre";
+            case "id": return "Endestria";
+            default: return "Map";
         }
     }
 
-    private String number(JSONObject source, String key) {
-        return source != null && source.has(key) ? String.format(Locale.US, "%,d", source.optInt(key)) : "Unavailable";
-    }
-
-    private void journalEntry(String title, String detail) {
-        journalEntry(title, detail, false, null, null);
-    }
-
-    private void journalEntry(String title, String detail, boolean selected, String actionLabel, Runnable action) {
-        LinearLayout entry = horizontal();
-        entry.setGravity(Gravity.CENTER_VERTICAL);
-        entry.setBackground(surface(INK, selected ? FOCUS : EDGE, 20, selected ? 2 : 1));
-        entry.setPadding(dp(14), dp(1), dp(5), dp(1));
-        LinearLayout text = vertical();
-        text.addView(label(title, 17, PAPER, true));
-        text.addView(label(detail, 14, GOLD, false));
-        entry.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
-        if (action != null) {
-            Button actionButton = button(actionLabel, action);
-            actionButton.setTextSize(14);
-            actionButton.setContentDescription(actionLabel + " " + title);
-            entry.addView(actionButton, new LinearLayout.LayoutParams(-2, -2));
+    private String regionName() {
+        switch (areaCode()) {
+            case "cc": case "ed": case "dt": case "id": return "Hekseville";
+            case "go": case "up": case "po": case "lo": return "Jirga Para Lhao";
+            default: return "";
         }
-        LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(-1, -2);
-        space.setMargins(0, dp(2), 0, dp(3));
-        liveJournal.addView(entry, space);
     }
 
-    private static final java.util.regex.Pattern MISSION_CODE =
-            java.util.regex.Pattern.compile("^(eps|ep|sm|cm|dm)([0-9]+).*$");
+    private String districtSubtitle(String region) {
+        return areaCode().equals("cc") ? "Old Town, " + region : region;
+    }
+
+    private void updateJournal(String payload) {
+        boolean live = payload != null && payload.startsWith("1");
+        String data = payload == null || payload.length() < 2 ? "{}" : payload.substring(1);
+        boolean freshnessChanged = journalLive != live;
+        journalLive = live;
+        if (data.equals(journalPayload)) {
+            if (freshnessChanged) {
+                updateJournalStatus();
+                updateMapMission();
+                updateHeaderGems();
+            }
+            return;
+        }
+        JSONObject previous = journal;
+        try {
+            journal = new JSONObject(data);
+            journalPayload = data;
+        } catch (JSONException invalid) {
+            journal = new JSONObject();
+            journalPayload = "{}";
+        }
+        trackedMission = missionGroup(journal.optString("selectedMission"));
+        updateJournalStatus();
+        updateMapMission();
+        updateHeaderGems();
+        if (tab == MISSIONS_TAB && journalChanged(previous, "CurrentMissionName",
+                "ReadyMissionName", "MissionReplay", "EventCheckPoint", "availableMissions",
+                "selectedMission")) renderLiveJournal();
+        if (tab == GEAR_TAB && journalChanged(previous, "Level", "upgrades", "equipped", "talismans"))
+            renderLiveJournal();
+    }
+
+    private boolean journalChanged(JSONObject previous, String... keys) {
+        if ((previous.length() == 0) != (journal.length() == 0)) return true;
+        for (String key : keys) if (!previous.optString(key).equals(journal.optString(key))) return true;
+        return false;
+    }
+
+    private static String missionGroup(String code) {
+        Matcher match = MISSION_CODE.matcher(code);
+        return match.matches() ? match.group(1) + match.group(2) : "";
+    }
+
+    private Set<String> readyMissions() {
+        Set<String> ready = new LinkedHashSet<>();
+        ready.add(missionGroup(journal.optString("ReadyMissionName")));
+        JSONArray available = journal.optJSONArray("availableMissions");
+        if (available != null) {
+            for (int i = 0; i < available.length(); i++) ready.add(missionGroup(available.optString(i)));
+        }
+        ready.remove("");
+        ready.remove(missionGroup(journal.optString("CurrentMissionName")));
+        return ready;
+    }
+
+    private String missionKind(String code) {
+        Matcher match = MISSION_CODE.matcher(code);
+        if (!match.matches()) return "Mission";
+        switch (match.group(1)) {
+            case "sm": return "Side mission";
+            case "cm": return "Challenge mission";
+            case "ep": case "eps": return "Episode " + match.group(2);
+            default: return "Mission " + match.group(2);
+        }
+    }
 
     private String missionLabel(String code) {
-        if (code.isEmpty() || code.equalsIgnoreCase("None")) return "No active mission";
-        if (code.matches("ft\\d+.*")) return "Free roam";
-        java.util.regex.Matcher m = MISSION_CODE.matcher(code);
-        if (!m.matches()) return code;
-        String kind;
-        switch (m.group(1)) {
-            case "ep": kind = "Episode"; break;
-            case "eps": kind = "Episode stage"; break;
-            case "sm": kind = "Side mission"; break;
-            case "cm": kind = "Challenge mission"; break;
-            default: kind = "Mission"; break;
+        if (missionText != null) {
+            String title = missionText.optString(code);
+            if (title.isEmpty() && code.startsWith("eps")) title = missionText.optString("ep" + code.substring(3));
+            if (!title.isEmpty()) return title;
         }
-        String group = m.group(1) + m.group(2);
-        String title = missionText == null ? "" : missionText.optString(group, "");
-        if (title.isEmpty() && missionText != null && group.startsWith("eps")) {
-            title = missionText.optString("ep" + m.group(2), "");
+        if (code.startsWith("sm") || code.startsWith("cm")) return missionKind(code) + " " + code.substring(2);
+        return missionKind(code);
+    }
+
+    private void updateMapMission() {
+        String current = missionGroup(journal.optString("CurrentMissionName"));
+        String selected = trackedMission.isEmpty() ? current : trackedMission;
+        boolean reported = journal.has("CurrentMissionName") || journal.has("ReadyMissionName") ||
+                journal.has("availableMissions");
+        String context = "";
+        if (!selected.isEmpty()) {
+            context = !trackedMission.isEmpty() ? "Tracked mission" : "Mission in progress";
+        } else {
+            Set<String> ready = readyMissions();
+            if (!ready.isEmpty()) {
+                selected = ready.iterator().next();
+                context = "Ready to start";
+            }
         }
-        return kind + " " + m.group(2) + (title.isEmpty() ? "" : " · " + title);
+        setText(mapContext, !selected.isEmpty() && !journalLive ? "Last recorded mission" : context);
+        mapContext.setVisibility(mapContext.length() == 0 ? View.GONE : View.VISIBLE);
+        setText(mapMission, !selected.isEmpty() ? missionLabel(selected) :
+                reported ? "No active mission" : "Waiting for mission data");
     }
 
     private void updateJournalStatus() {
         if (journalStatus == null) return;
         String message = journal.length() == 0 ? "Waiting for save data" :
                 journalLive ? "" : "Showing last recorded progress";
-        if (!message.contentEquals(journalStatus.getText())) journalStatus.setText(message);
+        setText(journalStatus, message);
         journalStatus.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
-    private void updateMapMission() {
-        if (mapMission == null) return;
-        if (!journal.has("CurrentMissionName")) {
-            mapMission.setText("Waiting for mission data");
-            return;
-        }
-        String mission = trackedMission.isEmpty() ? journal.optString("CurrentMissionName") : trackedMission;
-        String state = trackedMission.isEmpty() ? "Current mission" : "Tracked mission";
-        if (!journalLive) state = "Last recorded mission";
-        SpannableString caption = new SpannableString(state + "\n" + missionLabel(mission));
-        caption.setSpan(new ForegroundColorSpan(GOLD), 0, state.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        mapMission.setText(caption);
-    }
-
-    private void trackMission(String mission) {
-        trackedMission = mission;
-        renderLiveJournal();
-    }
-
-    private void loadMissionText() {
-        if (stopped || gameState < 0 || missionLoading || missionText != null ||
-                android.os.SystemClock.elapsedRealtime() < missionRetry) return;
-        missionLoading = true;
-        worker.execute(() -> {
-            JSONObject data = null;
-            try {
-                byte[] bytes = nativeMissionText();
-                if (bytes != null) data = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
-            } catch (Exception | UnsatisfiedLinkError ignored) { }
-            final JSONObject result = data;
-            handler.post(() -> {
-                if (stopped) return;
-                missionLoading = false;
-                missionText = result;
-                missionRetry = android.os.SystemClock.elapsedRealtime() + 30000;
-                if (liveJournal != null && journalSection == 1) renderLiveJournal();
-                updateMapMission();
-                updateMap();
-            });
-        });
-    }
-
-    private void loadSkillText() {
-        if (stopped || gameState < 0 || skillLoading || skillText != null ||
-                android.os.SystemClock.elapsedRealtime() < skillRetry) return;
-        skillLoading = true;
-        worker.execute(() -> {
-            JSONObject data = null;
-            try {
-                byte[] bytes = nativeTalismanText();
-                if (bytes != null) data = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
-            } catch (Exception | UnsatisfiedLinkError ignored) { }
-            final JSONObject result = data;
-            handler.post(() -> {
-                if (stopped) return;
-                skillLoading = false;
-                skillText = result;
-                skillRetry = android.os.SystemClock.elapsedRealtime() + 30000;
-                if (liveJournal != null && journalSection == 2) renderLiveJournal();
-            });
-        });
-    }
-
-    private static final class MapTile {
-        final Bitmap image;
-        final float left, right, bottom, top;
-
-        MapTile(Bitmap image, ByteBuffer bounds) {
-            this.image = image;
-            left = bounds.getFloat();
-            right = bounds.getFloat();
-            bottom = bounds.getFloat();
-            top = bounds.getFloat();
-        }
-
-        float u(float x) { return (x / 59f - left) / (right - left); }
-        float v(float z) { return (z / 59f + top) / (top - bottom); }
-    }
-
-    private void updateMap() {
-        if (positionView == null) return;
-        MapTile tile = mapTiles.get(area);
-        boolean useBackground = false;
-        String pending = "";
-        if (!area.isEmpty() && !mapTiles.containsKey(area)) {
-            pending = area;
-        } else if (tile == null && backgroundPosition != null && !background.equals(area)) {
-            tile = mapTiles.get(background);
-            useBackground = tile != null;
-            if (!background.isEmpty() && !mapTiles.containsKey(background)) pending = background;
-        }
-        if (!pending.isEmpty() && !tileLoading && !stopped && gameState >= 0) loadTile(pending);
-        String message = area.isEmpty() ? "Waiting for Kat’s location" :
-                (tile != null ? areaName(useBackground ? background : area) :
-                        pending.isEmpty() ? "Local flight trail" : "Loading area map");
-        if (!message.contentEquals(areaStatus.getText())) areaStatus.setText(message);
-        positionView.tile = tile;
-        positionView.useBackground = useBackground;
-        positionView.invalidate();
-    }
-
-    private String areaName(String code) {
-        String region = code.split("_", 2)[0];
-        String name = missionText == null ? "" : missionText.optString("area." + region);
-        return name.isEmpty() ? "Current area" : name;
-    }
-
-    private void loadTile(String name) {
-        tileLoading = true;
-        worker.execute(() -> {
-            MapTile tile = null;
-            try {
-                byte[] bytes = nativeMapTile(name);
-                int header = 4 * Float.BYTES;
-                if (bytes != null && bytes.length > header) {
-                    Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, header, bytes.length - header);
-                    if (bitmap != null) {
-                        tile = new MapTile(bitmap, ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN));
-                    }
-                }
-            } catch (Exception | UnsatisfiedLinkError ignored) { }
-            final MapTile result = tile;
-            handler.post(() -> {
-                if (stopped) return;
-                tileLoading = false;
-                mapTiles.put(name, result);
-                updateMap();
-            });
-        });
-    }
-
     private void renderLiveJournal() {
+        if (liveJournal == null) return;
         liveJournal.removeAllViews();
         updateJournalStatus();
         if (journal.length() == 0) return;
-        switch (journalSection) {
-            case 1:
-                String current = journal.optString("CurrentMissionName", "");
-                journalEntry("Current mission", journal.has("CurrentMissionName") ? missionLabel(current) : "Awaiting mission data",
-                        trackedMission.isEmpty() && journal.has("CurrentMissionName"), null, null);
-                JSONObject active = journal.optJSONObject("activeMissionProgress");
-                if (active != null) {
-                    journalEntry("Recorded stages", missionProgress(active));
-                }
-                String checkpoint = journal.optString("EventCheckPoint", "");
-                if (!checkpoint.isEmpty() && !checkpoint.equalsIgnoreCase("None")) journalEntry("Checkpoint", checkpoint);
-                String replay = journal.optString("MissionReplay", "");
-                if (!replay.isEmpty() && !replay.equalsIgnoreCase("None")) journalEntry("Mission replay", missionLabel(replay));
-                if (journal.optInt("ClearEpisodeNum") > 0) {
-                    journalEntry("Story progress", "Cleared through episode " + number(journal, "ClearEpisodeNum"));
-                }
-                String ready = journal.optString("ReadyMissionName", "");
-                if (!ready.isEmpty() && !ready.equalsIgnoreCase("None") && !ready.equals(current)) {
-                    journalEntry("Ready mission", missionLabel(ready), false, "Track",
-                            ready.equals(trackedMission) ? null : () -> trackMission(ready));
-                }
-                JSONArray flags = journal.optJSONArray("missionFlags");
-                if (!trackedMission.isEmpty()) {
-                    String progress = "";
-                    if (flags != null) {
-                        for (int i = 0; i < flags.length(); i++) {
-                            JSONObject group = flags.optJSONObject(i);
-                            if (group != null && trackedMission.equals(group.optString("id"))) {
-                                progress = " · " + missionProgress(group);
-                                break;
-                            }
-                        }
-                    }
-                    journalEntry("Tracked mission", missionLabel(trackedMission) + progress,
-                            true, "Follow current", () -> trackMission(""));
-                }
-                if (flags != null) {
-                    for (int i = 0; i < flags.length(); i++) {
-                        JSONObject group = flags.optJSONObject(i);
-                        if (group == null || group.optInt("marked") <= 0) continue;
-                        String id = group.optString("id");
-                        if (id.equals(trackedMission) || (active != null && id.equals(active.optString("id")))) continue;
-                        journalEntry(missionLabel(id), missionProgress(group), false, "Track", () -> trackMission(id));
-                    }
-                }
-                break;
-            case 2:
-                renderInventory();
-                break;
-            case 3:
-                renderUpgrades();
-                break;
-        }
+        if (tab == MISSIONS_TAB) renderMissions();
+        if (tab == GEAR_TAB) renderGear();
     }
 
-    private String missionProgress(JSONObject mission) {
-        return number(mission, "marked") + " / " + number(mission, "total") + " stages recorded";
+    private void renderMissions() {
+        String current = missionGroup(journal.optString("CurrentMissionName"));
+        Set<String> ready = readyMissions();
+        if (!missionWaypointMessage.isEmpty()) {
+            TextView message = label(missionWaypointMessage, 14, GOLD);
+            message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            append(liveJournal, message, 6);
+        }
+        if (!current.isEmpty()) {
+            LinearLayout card = column();
+            card.setPadding(dp(16), dp(12), dp(16), dp(12));
+            card.setBackground(accentEdge(gradient(0xff342234, 0xff211b30), Gravity.LEFT, PINK, 3));
+            String title = missionLabel(current);
+            boolean replay = !missionGroup(journal.optString("MissionReplay")).isEmpty();
+            String progress = replay ? "Replay in progress" : "In progress";
+            card.addView(label(title.equals(missionKind(current)) ? progress :
+                    missionKind(current) + " · " + progress, 13, GOLD));
+            card.addView(heading(title, 29));
+            String checkpoint = journal.optString("EventCheckPoint");
+            if (!checkpoint.isEmpty() && !checkpoint.equalsIgnoreCase("None")) {
+                String checkpointLabel = checkpoint.contains(" ") ? "Checkpoint · " + checkpoint : "Checkpoint recorded";
+                card.addView(label(checkpointLabel, 14, MUTED));
+            }
+            Button objective = button("Show objective on map", this::showObjective);
+            styleButton(objective, true);
+            LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(-2, -2);
+            space.topMargin = dp(5);
+            card.addView(objective, space);
+            append(liveJournal, card, 14);
+        }
+        boolean selectedOutsideList = !trackedMission.isEmpty() && !trackedMission.equals(current) &&
+                !ready.contains(trackedMission);
+        if (selectedOutsideList) {
+            TextView title = label("Tracked mission", 13, GOLD);
+            title.setTypeface(MEDIUM);
+            append(liveJournal, title, 14);
+            rule(liveJournal);
+            appendReadyMission(trackedMission);
+        }
+        if (ready.isEmpty()) {
+            if (current.isEmpty() && !selectedOutsideList) {
+                boolean reported = journal.has("CurrentMissionName") || journal.has("ReadyMissionName") ||
+                        journal.has("availableMissions");
+                append(liveJournal, label(reported ? "No missions in progress or ready to start" :
+                        "Waiting for mission data", 16, MUTED), 13);
+            }
+            return;
+        }
+        TextView title = label("Ready to start", 13, GOLD);
+        title.setTypeface(MEDIUM);
+        append(liveJournal, title, 14);
+        rule(liveJournal);
+        for (String id : ready) appendReadyMission(id);
+    }
+
+    private void appendReadyMission(String id) {
+        LinearLayout row = horizontal();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout info = column();
+        String name = missionLabel(id);
+        String kind = missionKind(id);
+        info.addView(heading(name, 18));
+        if (!name.equals(kind)) info.addView(label(kind, 13, MUTED));
+        row.addView(info, weight());
+        boolean tracked = id.equals(trackedMission);
+        String action = tracked ? "Clear waypoint" : "Set waypoint";
+        Button track = button(action, () -> requestMissionWaypoint(id, tracked));
+        track.setContentDescription(action + " " + name);
+        track.setSelected(tracked);
+        track.setEnabled(missionWaypointRequest == 0);
+        row.addView(track, spacedButton());
+        append(liveJournal, row, 3);
+        rule(liveJournal);
+    }
+
+    private void requestMissionWaypoint(String mission, boolean clear) {
+        if (missionWaypointRequest != 0) return;
+        try {
+            missionWaypointRequest = gameState < 0 ? 0 : nativeRequestMissionWaypoint(mission, clear);
+        } catch (UnsatisfiedLinkError unavailable) {
+            missionWaypointRequest = 0;
+        }
+        if (missionWaypointRequest == 0) {
+            missionWaypointMessage = "Waypoint unavailable";
+        } else {
+            clearingMissionWaypoint = clear;
+            missionWaypointUntil = SystemClock.elapsedRealtime() + MAP_TIMEOUT_MS;
+            missionWaypointMessage = clear ? "Clearing waypoint…" : "Setting waypoint…";
+        }
+        if (tab == MISSIONS_TAB) renderLiveJournal();
+    }
+
+    private void pollMissionWaypoint(long now) {
+        if (missionWaypointRequest == 0) return;
+        int result = nativeMissionWaypointResult(missionWaypointRequest);
+        if (result == 0 && now < missionWaypointUntil) return;
+        missionWaypointRequest = 0;
+        if (result > 0) {
+            missionWaypointMessage = clearingMissionWaypoint ? "Waypoint cleared" : "Waypoint set";
+        } else {
+            missionWaypointMessage = clearingMissionWaypoint ? "Could not clear the waypoint" :
+                    "Mission waypoint unavailable here";
+        }
+        if (tab == MISSIONS_TAB) renderLiveJournal();
+    }
+
+    private void renderGear() {
+        LinearLayout filters = horizontal();
+        Button talismans = button("Talismans", () -> selectGear(false));
+        Button upgrades = button("Power Up", () -> selectGear(true));
+        styleButton(talismans, !powerUp);
+        styleButton(upgrades, powerUp);
+        talismans.setSelected(!powerUp);
+        upgrades.setSelected(powerUp);
+        filters.addView(talismans);
+        filters.addView(upgrades, spacedButton());
+        append(liveJournal, filters, 12);
+        if (powerUp) renderUpgrades();
+        else renderTalismans();
+    }
+
+    private void selectGear(boolean upgrades) {
+        powerUp = upgrades;
+        renderLiveJournal();
+        scroll.scrollTo(0, 0);
+    }
+
+    private void renderTalismans() {
+        JSONArray inventory = journal.optJSONArray("talismans");
+        JSONArray equipped = journal.optJSONArray("equipped");
+        if (equipped == null) {
+            append(liveJournal, label("Waiting for talisman data", 15, MUTED), 10);
+            return;
+        }
+        LinearLayout list = column();
+        list.addView(heading("Equipped", 19));
+        JSONObject current = null;
+        int currentSlot = equipped.optInt(selectedTalisman, -1);
+        for (int i = 0; i < SHAPES.length; i++) {
+            final int socket = i;
+            int slot = equipped.optInt(i, -1);
+            JSONObject item = inventoryItem(inventory, slot);
+            String name = item != null ? talismanName(item) : slot == 0 ? "Empty" :
+                    slot < 0 ? "Unavailable" : talismanNumber(slot);
+            String shape = SHAPES[i];
+            if (i == selectedTalisman) current = item;
+            Bitmap icon = item == null ? null : art(STONE_ART + i * ART_COLORS +
+                    Math.max(0, Math.min(ART_COLORS - 1, item.optInt("color"))));
+            Button row = gearRow(name, shape, icon, SHAPE_SYMBOLS[i], i == selectedTalisman, () -> {
+                selectedTalisman = socket;
+                renderLiveJournal();
+            });
+            list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            rule(list);
+        }
+        LinearLayout detail = detailPanel();
+        detail.addView(heading(current != null ? talismanName(current) : SHAPES[selectedTalisman] + " slot", 18));
+        if (current != null) {
+            detail.addView(label(current.optBoolean("protected") ? "Equipped · Protected" : "Equipped", 13, GOLD));
+            renderTalismanSkills(detail, current.optJSONArray("skills"));
+        } else {
+            detail.addView(label(currentSlot == 0 ? "Empty" :
+                    currentSlot < 0 ? "Unavailable" : talismanNumber(currentSlot), 14, MUTED));
+        }
+        append(liveJournal, detailLayout(list, detail), 12);
+    }
+
+    private static JSONObject inventoryItem(JSONArray inventory, int slot) {
+        if (inventory == null || slot <= 0) return null;
+        for (int i = 0; i < inventory.length(); ++i) {
+            JSONObject item = inventory.optJSONObject(i);
+            if (item != null && item.optInt("slot") == slot) return item;
+        }
+        return null;
+    }
+
+    private static String talismanNumber(int slot) {
+        return String.format(Locale.US, "Talisman %03d", slot);
     }
 
     private String talismanName(JSONObject item) {
         JSONObject names = skillText == null ? null : skillText.optJSONObject("names");
-        String name = names == null ? "" : names.optString(Integer.toString(item.optInt("nameId")), "");
-        return name.isEmpty() ? String.format(Locale.US, "Talisman %03d", item.optInt("slot")) : name;
+        String fallback = talismanNumber(item.optInt("slot"));
+        return names == null ? fallback : names.optString(Integer.toString(item.optInt("nameId")), fallback);
     }
 
-    private JSONObject talismanSkill(int id) {
-        JSONObject skills = skillText == null ? null : skillText.optJSONObject("skills");
-        return skills == null ? null : skills.optJSONObject(Integer.toString(id));
-    }
-
-    private void renderInventory() {
-        JSONArray items = journal.optJSONArray("talismans");
-        JSONArray equipped = journal.optJSONArray("equipped");
-        if (equipped != null) {
-            LinearLayout slots = horizontal();
-            for (int i = 0; i < SHAPES.length; i++) {
-                int slot = equipped.optInt(i, -1);
-                String name = slot < 0 ? "Unavailable" : slot == 0 ? "Empty" : String.format(Locale.US, "Talisman %03d", slot);
-                int color = 0;
-                if (items != null && slot > 0) {
-                    for (int j = 0; j < items.length(); j++) {
-                        JSONObject item = items.optJSONObject(j);
-                        if (item != null && item.optInt("slot") == slot) {
-                            name = talismanName(item);
-                            color = stoneColor(item);
-                            break;
-                        }
-                    }
-                }
-                LinearLayout socket = horizontal();
-                socket.setGravity(Gravity.CENTER_VERTICAL);
-                socket.setBackground(surface(PANEL, EDGE, 8));
-                socket.setPadding(dp(5), dp(4), dp(5), dp(4));
-                socket.setMinimumHeight(dp(54));
-                Bitmap icon = slot > 0 && menuArt != null ? menuArt.stone(i, color) : null;
-                if (icon != null) {
-                    ImageView stone = new ImageView(getContext());
-                    stone.setImageBitmap(icon);
-                    socket.addView(stone, new LinearLayout.LayoutParams(dp(28), dp(28)));
-                }
-                LinearLayout socketText = vertical();
-                TextView shapeLabel = label(SHAPES[i], 13, GOLD, true);
-                shapeLabel.setGravity(Gravity.CENTER);
-                shapeLabel.setPadding(0, 0, 0, 0);
-                socketText.addView(shapeLabel);
-                TextView itemName = label(name, 14, PAPER, false);
-                itemName.setGravity(Gravity.CENTER);
-                itemName.setPadding(0, 0, 0, 0);
-                itemName.setMaxLines(2);
-                itemName.setEllipsize(TextUtils.TruncateAt.END);
-                socketText.addView(itemName);
-                socket.addView(socketText, new LinearLayout.LayoutParams(0, -2, 1));
-                slots.addView(socket, weighted());
-            }
-            liveJournal.addView(slots);
-        }
-        if (items == null) {
-            liveJournal.addView(label("Awaiting inventory data", 15, MUTED, false));
-            return;
-        }
-        ArrayList<JSONObject> shown = new ArrayList<>();
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject item = items.optJSONObject(i);
-            if (item != null && (!equippedOnly || item.optBoolean("equipped"))) shown.add(item);
-        }
-        LinearLayout filters = horizontal();
-        for (int i = 0; i < 2; i++) {
-            final boolean filter = i == 1;
-            Button choice = button(filter ? "Equipped" : "All · " + items.length(), () -> {
-                equippedOnly = filter;
-                inventoryPage = 0;
-                renderLiveJournal();
-            });
-            styleButton(choice, equippedOnly == filter);
-            filters.addView(choice, weighted());
-        }
-        liveJournal.addView(filters);
-        float width = compactWidth();
-        boolean wide = width >= COMPACT_WIDTH;
-        final int columns = width < 275 || (wide && width < 456) ? 3 : 4;
-        final int perPage = columns * 3;
-        int pages = Math.max(1, (shown.size() + perPage - 1) / perPage);
-        inventoryPage = Math.min(inventoryPage, pages - 1);
-        if (shown.isEmpty()) {
-            liveJournal.addView(label(equippedOnly ? "No equipped talismans" : "No talismans", 15, MUTED, false));
-            return;
-        }
-        int start = inventoryPage * perPage;
-        int end = Math.min(shown.size(), start + perPage);
-        JSONObject selected = shown.get(start);
-        for (int i = start; i < end; i++) {
-            if (shown.get(i).optInt("slot") == selectedSlot) selected = shown.get(i);
-        }
-        selectedSlot = selected.optInt("slot");
-        LinearLayout inventory = wide ? horizontal() : vertical();
-        LinearLayout grid = vertical();
-        for (int i = start; i < end; i += columns) {
-            LinearLayout row = horizontal();
-            for (int col = 0; col < columns; col++) {
-                if (i + col >= end) {
-                    row.addView(new View(getContext()), weighted());
-                    continue;
-                }
-                JSONObject item = shown.get(i + col);
-                int slot = item.optInt("slot");
-                int shape = Math.max(0, Math.min(2, item.optInt("shape") - 1));
-                Bitmap stone = menuArt == null ? null : menuArt.stone(shape, stoneColor(item));
-                String id = String.format(Locale.US, "%03d", slot);
-                String text = stone == null ? SHAPES[shape] + "\n" + id : id;
-                Button cell = button(text, () -> {
-                    selectedSlot = slot;
-                    renderLiveJournal();
-                });
-                cell.setTextSize(13);
-                cell.setContentDescription(talismanName(item) + ", slot " + slot +
-                        (item.optBoolean("equipped") ? ", equipped" : "") +
-                        (item.optBoolean("protected") ? ", protected" : ""));
-                if (stone != null) setButtonArt(cell, new Badge(stone, 0), 34);
-                styleTile(cell, slot == selectedSlot, 6);
-                cell.setPadding(dp(6), dp(7), dp(6), dp(7));
-                row.addView(cell, weighted());
-            }
-            grid.addView(row);
-        }
-        if (pages > 1) {
-            LinearLayout nav = horizontal();
-            Button prev = button("‹", () -> { inventoryPage--; renderLiveJournal(); });
-            prev.setContentDescription("Previous inventory page");
-            prev.setTextSize(20);
-            prev.setEnabled(inventoryPage > 0);
-            nav.addView(prev, weighted());
-            TextView page = label((inventoryPage + 1) + " / " + pages, 14, PAPER, true);
-            page.setGravity(Gravity.CENTER);
-            nav.addView(page, weighted());
-            Button next = button("›", () -> { inventoryPage++; renderLiveJournal(); });
-            next.setContentDescription("Next inventory page");
-            next.setTextSize(20);
-            next.setEnabled(inventoryPage + 1 < pages);
-            nav.addView(next, weighted());
-            grid.addView(nav);
-        }
-        LinearLayout detail = inventoryDetail(selected);
-        inventory.addView(grid, wide ? weighted() : new LinearLayout.LayoutParams(-1, -2));
-        inventory.addView(detail, wide ? weighted() : new LinearLayout.LayoutParams(-1, -2));
-        liveJournal.addView(inventory);
-    }
-
-    private int stoneColor(JSONObject item) {
-        return Math.max(0, Math.min(MenuArt.COLORS - 1, item.optInt("color")));
-    }
-
-    private LinearLayout inventoryDetail(JSONObject item) {
-        LinearLayout detail = vertical();
-        detail.setBackground(surface(INK, EDGE, 7));
-        detail.setPadding(dp(10), dp(8), dp(10), dp(8));
-        TextView name = label(talismanName(item), 15, INK, true);
-        name.setBackground(surface(GOLD, GOLD, 9));
-        name.setPadding(dp(9), dp(4), dp(9), dp(4));
-        detail.addView(name);
-        String state = item.optBoolean("equipped") ? "Equipped" : "In inventory";
-        if (item.optBoolean("protected")) state += " · Protected";
-        detail.addView(label(state, 14, GOLD, false));
-        JSONArray skills = item.optJSONArray("skills");
+    private void renderTalismanSkills(LinearLayout detail, JSONArray skills) {
+        JSONObject texts = skillText == null ? null : skillText.optJSONObject("skills");
         boolean hasSkill = false;
         if (skills != null) for (int i = 0; i < skills.length(); i++) {
             int skill = skills.optInt(i);
             if (skill == 0) continue;
             hasSkill = true;
-            JSONObject text = talismanSkill(skill);
-            detail.addView(label(text == null ? "Skill " + skill : text.optString("name", "Skill " + skill),
-                    14, PAPER, true));
-            if (text != null && !text.optString("detail").isEmpty()) {
-                detail.addView(label(text.optString("detail").replace('\n', ' '), 14, MUTED, false));
-            }
+            JSONObject text = texts == null ? null : texts.optJSONObject(Integer.toString(skill));
+            detail.addView(label(text == null ? "Skill " + skill : text.optString("name", "Skill " + skill), 14, PAPER));
+            if (text != null && !text.optString("detail").isEmpty())
+                detail.addView(label(text.optString("detail").replace('\n', ' '), 13, MUTED));
         }
-        if (!hasSkill) detail.addView(label("No skill recorded", 14, MUTED, false));
-        return detail;
+        if (!hasSkill) detail.addView(label("No skill recorded", 14, MUTED));
     }
 
     private void renderUpgrades() {
         JSONObject upgrades = journal.optJSONObject("upgrades");
         if (upgrades == null) {
-            liveJournal.addView(label("Awaiting upgrade data", 15, MUTED, false));
+            append(liveJournal, label("Waiting for upgrade data", 15, MUTED), 10);
             return;
         }
-        TextView summary = label("Base level " + number(journal, "Level"), 15, GOLD, true);
-        summary.setGravity(Gravity.CENTER);
-        liveJournal.addView(summary);
-        int columns = compactWidth() < 330 ? 2 : 3;
-        for (int i = 0; i < UPGRADE_KEYS.length; i += columns) {
-            LinearLayout row = horizontal();
-            for (int col = 0; col < columns; col++) {
-                int category = i + col;
-                JSONObject upgrade = upgrades.optJSONObject(UPGRADE_KEYS[category]);
-                String level = upgrade == null || !upgrade.has("level") ? "Unavailable" :
-                        "Lv. " + number(upgrade, "level") +
-                        (upgrade.has("cap") ? " / " + number(upgrade, "cap") : "");
-                Button choice = button(UPGRADE_NAMES[category] + "\n" + level, () -> {
-                    selectedUpgrade = category;
-                    renderLiveJournal();
-                });
-                choice.setTextSize(14);
-                boolean selected = selectedUpgrade == category;
-                Bitmap art = menuArt == null ? null : menuArt.upgrade(category);
-                if (art != null) {
-                    setTileColors(choice, selected, 0, 0, 8, selected ? GOLD : PAPER);
-                    setButtonArt(choice, new Badge(art, UPGRADE_COLORS[category], selected), 44);
-                    choice.setPadding(dp(6), dp(2), dp(6), dp(2));
-                } else {
-                    styleTile(choice, selected, 8);
-                }
-                row.addView(choice, weighted());
-            }
-            liveJournal.addView(row);
+        LinearLayout list = column();
+        list.addView(heading(journal.has("Level") ? "Base level " + number(journal, "Level") : "Upgrades", 19));
+        for (int i = 0; i < UPGRADE_KEYS.length; i++) {
+            final int category = i;
+            JSONObject upgrade = upgrades.optJSONObject(UPGRADE_KEYS[i]);
+            String level = upgrade != null && upgrade.has("level") ? "Lv. " + number(upgrade, "level") : "Unavailable";
+            Button row = gearRow(UPGRADE_NAMES[i], level, art(UPGRADE_ART + i), "", i == selectedUpgrade, () -> {
+                selectedUpgrade = category;
+                renderLiveJournal();
+            });
+            list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            rule(list);
         }
-        JSONObject current = upgrades.optJSONObject(UPGRADE_KEYS[selectedUpgrade]);
-        if (current == null || !current.has("level") || !current.has("cap")) return;
-        int level = current.optInt("level"), cap = current.optInt("cap");
-        if (cap > 0) {
-            liveJournal.addView(new UpgradePath(getContext(), level, cap),
-                    new LinearLayout.LayoutParams(-1, dp(30)));
+        LinearLayout detail = detailPanel();
+        detail.addView(heading(UPGRADE_NAMES[selectedUpgrade], 18));
+        JSONObject selected = upgrades.optJSONObject(UPGRADE_KEYS[selectedUpgrade]);
+        if (selected != null && selected.has("level")) {
+            String level = "Level " + number(selected, "level");
+            if (selected.has("cap")) level += " / " + number(selected, "cap");
+            detail.addView(label(level, 14, GOLD));
         }
+        detail.addView(label(UPGRADE_DETAILS[selectedUpgrade], 14, MUTED));
+        append(liveJournal, detailLayout(list, detail), 12);
     }
 
-    private final class UpgradePath extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final int level, cap;
-
-        UpgradePath(Context context, int level, int cap) {
-            super(context);
-            this.level = level;
-            this.cap = cap;
-            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    private LinearLayout detailLayout(LinearLayout list, LinearLayout detail) {
+        LinearLayout layout = compact() ? column() : horizontal();
+        if (compact()) {
+            layout.addView(list);
+            append(layout, detail, 11);
+        } else {
+            layout.addView(list, weight());
+            LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(0, -2, .72f);
+            space.setMarginStart(dp(14));
+            layout.addView(detail, space);
         }
-
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            int nodes = Math.min(cap, 14) + 1;
-            float start = dp(18), step = (getWidth() - 2 * start) / (nodes - 1);
-            float y = getHeight() / 2f;
-            float lastX = start, lastY = y + dp(7);
-            for (int i = 0; i < nodes; i++) {
-                float x = start + step * i;
-                float nodeY = y + dp(i % 2 == 0 ? 7 : -7);
-                paint.setColor(i * cap <= level * (nodes - 1) ? GOLD : EDGE);
-                paint.setStrokeWidth(dp(2));
-                if (i > 0) canvas.drawLine(lastX, lastY, x, nodeY, paint);
-                canvas.drawCircle(x, nodeY, dp(4), paint);
-                lastX = x;
-                lastY = nodeY;
-            }
-        }
+        return layout;
     }
 
-    private final class PositionView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private final TextPaint chartText = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF mapRect = new RectF();
-        private final RectF adornment = new RectF();
-        private final Path path = new Path();
-        private MapTile tile;
-        private boolean useBackground;
-        private boolean outside;
-
-        PositionView(Context context) {
-            super(context);
-            setContentDescription("Live map showing Kat’s position");
-        }
-
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float w = getWidth(), h = getHeight();
-            if (menuArt != null && menuArt.chart() != null) {
-                adornment.set(0, 0, w, h);
-                canvas.drawBitmap(menuArt.chart(), null, adornment, paint);
-            } else {
-                canvas.drawColor(INK);
-            }
-            outside = false;
-            float[] current = currentPosition;
-            if (tile != null) {
-                drawTile(canvas, w, h, current);
-            } else {
-                drawTrail(canvas, w, h, current);
-            }
-            if (current != null) {
-                String elevation = String.format(Locale.US, "Elevation %.0f", current[1]);
-                chartLabel(canvas, outside ? elevation + "  ·  Outside mapped area" : elevation,
-                        w / 2, h - dp(10));
-            }
-        }
-
-        private void drawTile(Canvas canvas, float w, float h, float[] current) {
-            float scale = Math.min((w - dp(24)) / tile.image.getWidth(),
-                    (h - dp(34)) / tile.image.getHeight());
-            if (scale <= 0) return;
-            float halfWidth = tile.image.getWidth() * scale / 2;
-            float halfHeight = tile.image.getHeight() * scale / 2;
-            mapRect.set(w / 2 - halfWidth, h / 2 - halfHeight - dp(4),
-                    w / 2 + halfWidth, h / 2 + halfHeight - dp(4));
-            canvas.drawBitmap(tile.image, null, mapRect, paint);
-            if (current == null) return;
-
-            float u = tile.u(useBackground ? backgroundPosition[0] : current[0]);
-            float v = tile.v(useBackground ? backgroundPosition[1] : current[2]);
-            if (!useBackground && !trail.isEmpty()) {
-                canvas.save();
-                canvas.clipRect(mapRect);
-                path.rewind();
-                for (int i = 0; i < trail.size(); i++) {
-                    float[] point = trail.get(i);
-                    float x = mapRect.left + tile.u(point[0]) * mapRect.width();
-                    float y = mapRect.top + tile.v(point[2]) * mapRect.height();
-                    if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
-                }
-                path.lineTo(mapRect.left + u * mapRect.width(), mapRect.top + v * mapRect.height());
-                drawPath(canvas, INK, 4);
-                drawPath(canvas, GOLD, 2);
-                canvas.restore();
-            }
-            float x = mapRect.left + Math.max(0, Math.min(1, u)) * mapRect.width();
-            float y = mapRect.top + Math.max(0, Math.min(1, v)) * mapRect.height();
-            drawPlayer(canvas, x, y, current);
-            outside = u < 0 || u > 1 || v < 0 || v > 1;
-        }
-
-        private void drawTrail(Canvas canvas, float w, float h, float[] current) {
-            if (current == null) {
-                chartLabel(canvas, "Awaiting player position", w / 2, h / 2);
-                return;
-            }
-            float radius = 50;
-            for (float[] point : trail) radius = Math.max(radius, Math.max(Math.abs(point[0] - current[0]), Math.abs(point[2] - current[2])));
-            float scale = Math.min(w, h) * .42f / radius;
-            path.rewind();
-            boolean first = true;
-            for (float[] point : trail) {
-                float x = w / 2 + (point[0] - current[0]) * scale;
-                float y = h / 2 + (point[2] - current[2]) * scale;
-                if (first) path.moveTo(x, y); else path.lineTo(x, y);
-                first = false;
-            }
-            if (!first) path.lineTo(w / 2, h / 2);
-            drawPath(canvas, GOLD, 2);
-            drawPlayer(canvas, w / 2, h / 2, current);
-            chartLabel(canvas, String.format(Locale.US, "X %.0f  /  Z %.0f", current[0], current[2]),
-                    w / 2, dp(23));
-        }
-
-        private void drawPath(Canvas canvas, int color, int width) {
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(width));
-            paint.setColor(color);
-            canvas.drawPath(path, paint);
-            paint.setStyle(Paint.Style.FILL);
-        }
-
-        private void chartLabel(Canvas canvas, String text, float center, float y) {
-            if (center < dp(15)) return;
-            chartText.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14,
-                    getResources().getDisplayMetrics()));
-            chartText.setTypeface(menuText);
-            chartText.setTextAlign(Paint.Align.CENTER);
-            y = Math.max(dp(2) - chartText.ascent(), Math.min(y, getHeight() - chartText.descent() - dp(2)));
-            String caption = TextUtils.ellipsize(text, chartText, 2 * center - dp(24),
-                    TextUtils.TruncateAt.END).toString();
-            float half = chartText.measureText(caption) / 2 + dp(9);
-            adornment.set(center - half, y + chartText.ascent() - dp(2),
-                    center + half, y + chartText.descent() + dp(2));
-            paint.setColor(INK);
-            canvas.drawRoundRect(adornment, dp(9), dp(9), paint);
-            paint.setColor(EDGE);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(1));
-            canvas.drawRoundRect(adornment, dp(9), dp(9), paint);
-            paint.setStyle(Paint.Style.FILL);
-            chartText.setColor(GOLD);
-            canvas.drawText(caption, center, y, chartText);
-        }
-
-        private void drawPlayer(Canvas canvas, float x, float y, float[] current) {
-            paint.setColor(0xff1b504f);
-            canvas.drawCircle(x, y, dp(16), paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(2));
-            paint.setColor(TEAL);
-            canvas.drawCircle(x, y, dp(15), paint);
-            paint.setStyle(Paint.Style.FILL);
-            Bitmap pointer = menuArt == null ? null : menuArt.pointer();
-            if (pointer == null || useBackground || trail.size() < 2) {
-                paint.setColor(PAPER);
-                canvas.drawCircle(x, y, dp(5), paint);
-                return;
-            }
-            float[] previous = trail.get(trail.size() - 2);
-            float angle = (float) Math.toDegrees(Math.atan2(current[0] - previous[0], previous[2] - current[2]));
-            canvas.save();
-            canvas.rotate(angle, x, y);
-            adornment.set(x - dp(19), y - dp(19), x + dp(19), y + dp(19));
-            canvas.drawBitmap(pointer, null, adornment, paint);
-            canvas.restore();
-        }
+    private LinearLayout detailPanel() {
+        LinearLayout detail = column();
+        detail.setPadding(dp(12), dp(10), dp(12), dp(10));
+        detail.setBackground(accentEdge(new ColorDrawable(PANEL), Gravity.TOP, GOLD, 1));
+        return detail;
     }
 
-    private void renderReference(int reference) {
-        mapImage = new ImageView(getContext());
-        mapImage.setAdjustViewBounds(true);
-        mapImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        mapImage.setContentDescription("Captured " + referenceNames[reference] + " view");
-        Bitmap bitmap = referenceImages[reference];
-        if (bitmap != null) mapImage.setImageBitmap(bitmap);
-        body.addView(mapImage, new LinearLayout.LayoutParams(-1, bitmap == null ? 0 : -2));
-        LinearLayout controls = horizontal();
-        mapButton = button(reference == 0 ? "Open map" : "Open game menu",
-                () -> send(reference == 0 ? MAP : MENU));
-        mapCapture = button("Capture view", () -> captureReference(reference));
-        controls.addView(mapButton, weighted());
-        controls.addView(mapCapture, weighted());
-        body.addView(controls);
-        mapStatus = label(referenceMessages[reference], 13, MUTED, false);
-        body.addView(mapStatus);
+    private Button gearRow(String name, String meta, Bitmap art, String symbol, boolean selected, Runnable action) {
+        String prefix = art == null && !symbol.isEmpty() ? symbol + "  " : "";
+        Button row = button(prefix + name + "\n" + meta, action);
+        row.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        row.setSelected(selected);
+        row.setContentDescription(name + ", " + meta);
+        SpannableString styled = new SpannableString(row.getText());
+        int start = styled.length() - meta.length();
+        styled.setSpan(new ForegroundColorSpan(MUTED), start, styled.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        styled.setSpan(new RelativeSizeSpan(.8f), start, styled.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        row.setText(styled);
+        int color = selected ? SELECTED : INK;
+        row.setBackground(states(selected ?
+                accentEdge(new ColorDrawable(color), Gravity.LEFT, PINK, 2) : new ColorDrawable(color),
+                surface(color, GOLD, 1), surface(SELECTED, PINK, 1)));
+        row.setPaddingRelative(dp(9), dp(5), dp(9), dp(5));
+        if (art != null) {
+            Drawable icon = new BitmapDrawable(getContext().getResources(), art);
+            icon.setBounds(0, 0, dp(24), dp(24));
+            row.setCompoundDrawablesRelative(icon, null, null, null);
+            row.setCompoundDrawablePadding(dp(8));
+        }
+        return row;
     }
 
-    private void captureReference(int reference) {
-        if (gameState < 0 || mapRequest != 0) return;
-        mapRequest = nativeRequestPreview();
-        if (mapRequest == 0) return;
-        requestedReference = reference;
-        mapRequestTime = android.os.SystemClock.elapsedRealtime();
-        referenceMessages[reference] = "Capturing game view...";
-        if (mapStatus != null) mapStatus.setText(referenceMessages[reference]);
-        updateState();
+    private Bitmap art(int index) {
+        return gearArt == null || index >= gearArt.length ? null : gearArt[index];
     }
 
-    private boolean showingReference(int reference) {
-        return (tab == 0 && reference == 0) || (tab == 1 && journalSection == reference);
+    private void renderCamera() {
+        body.addView(heading("Camera", 31));
+        rule(body);
+        LinearLayout content = compact() ? column() : horizontal();
+        FrameLayout image = new FrameLayout(getContext());
+        image.setBackgroundColor(0xff09090f);
+        cameraPreview = new ImageView(getContext());
+        cameraPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        cameraPreview.setContentDescription("Game view");
+        image.addView(cameraPreview, new FrameLayout.LayoutParams(-1, -1));
+        cameraPreviewStatus = label("Waiting for game view", 14, MUTED);
+        cameraPreviewStatus.setGravity(Gravity.CENTER);
+        image.addView(cameraPreviewStatus, new FrameLayout.LayoutParams(-1, -1));
+        TextView caption = overlayLabel("Game view", 12, PAPER);
+        FrameLayout.LayoutParams captionSpace = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        captionSpace.setMargins(dp(6), 0, 0, dp(6));
+        image.addView(caption, captionSpace);
+        LinearLayout actions = column();
+        cameraButton = button("Open camera", () -> send(CAMERA, ""));
+        styleButton(cameraButton, true);
+        actions.addView(cameraButton, new LinearLayout.LayoutParams(-1, -2));
+        hideButton = button("Hide viewfinder", () -> send(HIDE, ""));
+        captureButton = button("Save screenshot", () -> send(CAPTURE, "Screenshot requested"));
+        rollButton = button("Picture roll", () -> send(ROLL, "Opens on the main screen"));
+        append(actions, hideButton, 5);
+        append(actions, captureButton, 5);
+        append(actions, rollButton, 5);
+        cameraStatus = label("", 13, GOLD);
+        cameraStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        append(actions, cameraStatus, 5);
+        if (compact()) {
+            content.addView(image, new LinearLayout.LayoutParams(-1, dp(170)));
+            append(content, actions, 9);
+        } else {
+            content.addView(image, new LinearLayout.LayoutParams(0, dp(198), 1.4f));
+            LinearLayout.LayoutParams space = weight();
+            space.setMarginStart(dp(12));
+            content.addView(actions, space);
+        }
+        append(body, content, 14);
+        nextCameraFrame = 0;
     }
 
-    private void pollPreview() {
-        if (mapRequest == 0 || previewLoading || stopped) return;
-        if (android.os.SystemClock.elapsedRealtime() - mapRequestTime > 8000) {
-            mapRequest = 0;
-            referenceMessages[requestedReference] = "No frame received. Open the game view and try again.";
-            if (showingReference(requestedReference) && mapStatus != null)
-                mapStatus.setText(referenceMessages[requestedReference]);
-            updateState();
+    private void updateCameraControls() {
+        if (tab != CAMERA_TAB || cameraStatus == null) return;
+        boolean camera = state(STATE_CAMERA);
+        boolean ready = gameState >= 0 && !state(STATE_BUSY);
+        setText(cameraButton, camera ? "Put away camera" : "Open camera");
+        cameraButton.setEnabled(ready);
+        hideButton.setVisibility(camera ? View.VISIBLE : View.GONE);
+        setText(hideButton, state(STATE_VIEWFINDER_HIDDEN) ? "Show viewfinder" : "Hide viewfinder");
+        hideButton.setEnabled(ready && camera);
+        captureButton.setEnabled(ready);
+        rollButton.setEnabled(ready && camera);
+    }
+
+    private void send(int action, String message) {
+        if (gameState < 0) return;
+        if (!nativeAction(action)) {
+            setText(cameraStatus, "Input unavailable. Try again");
             return;
         }
-        final long request = mapRequest;
-        previewLoading = true;
-        worker.execute(() -> {
+        gameState |= STATE_BUSY;
+        setText(cameraStatus, message);
+        nextCameraFrame = 0;
+        updateCameraControls();
+    }
+
+    private void pollCamera(long now) {
+        if (cameraLoading) return;
+        if (cameraRequest != 0 && now - cameraRequestTime >= MAP_TIMEOUT_MS) {
+            cameraRequest = 0;
+            nextCameraFrame = now + CAMERA_INTERVAL_MS;
+        }
+        if (cameraRequest == 0) {
+            if (now < nextCameraFrame) return;
+            cameraRequest = nativeRequestPreview();
+            cameraRequestTime = now;
+            if (cameraRequest == 0) {
+                nextCameraFrame = now + CAMERA_INTERVAL_MS;
+                return;
+            }
+        }
+        long request = cameraRequest;
+        cameraLoading = true;
+        frameWorker.execute(() -> {
             Bitmap bitmap = null;
             try {
-                byte[] data = nativePreview(request);
-                if (data != null) bitmap = BitmapFactory.decodeByteArray(data, 0, data.length);
-            } catch (Exception | UnsatisfiedLinkError ignored) {
-                // The next poll retries until the request times out.
-            }
-            final Bitmap result = bitmap;
+                byte[] png = nativePreview(request);
+                if (png != null) bitmap = BitmapFactory.decodeByteArray(png, 0, png.length);
+            } catch (RuntimeException | UnsatisfiedLinkError ignored) { }
+            Bitmap result = bitmap;
             handler.post(() -> {
-                previewLoading = false;
-                if (stopped || request != mapRequest) return;
-                if (result == null) return;
-                mapRequest = 0;
-                referenceImages[requestedReference] = result;
-                referenceMessages[requestedReference] = "Saved view. Capture again to refresh.";
-                if (showingReference(requestedReference)) showPage(tab);
-                else updateState();
+                cameraLoading = false;
+                if (stopped || cameraPreview == null || cameraRequest != request || result == null) return;
+                cameraRequest = 0;
+                nextCameraFrame = SystemClock.elapsedRealtime() + CAMERA_INTERVAL_MS;
+                cameraPreview.setImageBitmap(result);
+                cameraPreviewStatus.setVisibility(View.GONE);
             });
         });
     }
 
-    private void refreshTrophies() {
-        if (trophyLoading || gameState < 0 || stopped) return;
-        trophyLoading = true;
-        lastTrophyRefresh = android.os.SystemClock.elapsedRealtime();
-        worker.execute(() -> {
-            JSONArray data = null;
-            String error = null;
-            try {
-                byte[] bytes = nativeTrophies();
-                if (bytes != null) data = new JSONArray(new String(bytes, StandardCharsets.UTF_8));
-                else error = "Trophy records unavailable";
-            } catch (Exception | UnsatisfiedLinkError failure) {
-                error = "Trophy records unavailable";
-            }
-            final JSONArray result = data;
-            final String message = error;
-            handler.post(() -> {
-                if (stopped) return;
-                trophyLoading = false;
-                trophies = result;
-                trophyError = message;
-                if (tab == 3) {
-                    body.removeAllViews();
-                    renderTrophies();
-                }
+    private void loadPageAssets(long now) {
+        if ((tab == MAP_TAB || tab == MISSIONS_TAB) && missionText == null && !missionLoading && now >= missionRetry) {
+            missionLoading = true;
+            worker.execute(() -> {
+                JSONObject result = readText(true);
+                handler.post(() -> {
+                    if (stopped) return;
+                    missionLoading = false;
+                    missionText = result;
+                    missionRetry = SystemClock.elapsedRealtime() + 30000;
+                    updateMapHeader();
+                    updateMapMission();
+                    if (tab == MISSIONS_TAB) renderLiveJournal();
+                });
             });
-        });
+        }
+        if (tab != GEAR_TAB) return;
+        if (skillText == null && !skillLoading && now >= skillRetry) {
+            skillLoading = true;
+            worker.execute(() -> {
+                JSONObject result = readText(false);
+                handler.post(() -> {
+                    if (stopped) return;
+                    skillLoading = false;
+                    skillText = result;
+                    skillRetry = SystemClock.elapsedRealtime() + 30000;
+                    if (tab == GEAR_TAB) renderLiveJournal();
+                });
+            });
+        }
+        if (gearArt == null && !artLoading && now >= artRetry) {
+            artLoading = true;
+            worker.execute(() -> {
+                Bitmap[] result = readGearArt();
+                handler.post(() -> {
+                    if (stopped) return;
+                    artLoading = false;
+                    gearArt = result;
+                    artRetry = SystemClock.elapsedRealtime() + 30000;
+                    if (tab == GEAR_TAB) renderLiveJournal();
+                });
+            });
+        }
     }
 
-    private void renderTrophies() {
-        heading("Trophies");
-        if (trophies == null || trophies.length() == 0) {
-            body.addView(label(trophyError != null ? trophyError :
-                    (gameState < 0 ? "Waiting for game" : "No trophy records available"), 17, MUTED, false));
-            return;
-        }
-        int earned = 0;
-        for (int i = 0; i < trophies.length(); i++) {
-            JSONObject item = trophies.optJSONObject(i);
-            if (item != null && item.optBoolean("earned")) earned++;
-        }
-        body.addView(label(earned + " / " + trophies.length() + " earned", 16, GOLD, true));
-        for (int i = 0; i < trophies.length(); i++) {
-            JSONObject item = trophies.optJSONObject(i);
-            if (item == null) continue;
-            line(body, 6);
-            boolean unlocked = item.optBoolean("earned");
-            String grade = item.optString("grade");
-            String metal = grade.equals("P") ? "Platinum" : grade.equals("G") ? "Gold" :
-                    grade.equals("S") ? "Silver" : "Bronze";
-            body.addView(label(item.optString("name"), 17, unlocked ? PAPER : MUTED, true));
-            body.addView(label(metal + "  ·  " + (unlocked ? "Earned" : "Locked"), 14, GOLD, false));
-            String detail = item.optString("detail");
-            if (!detail.isEmpty()) body.addView(label(detail, 14, MUTED, false));
+    private static JSONObject readText(boolean missions) {
+        try {
+            byte[] bytes = missions ? nativeMissionText() : nativeTalismanText();
+            return bytes == null ? null : new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+        } catch (RuntimeException | JSONException | UnsatisfiedLinkError unavailable) {
+            return null;
         }
     }
 
-    private void showStatus(String message) {
-        if (!message.contentEquals(status.getText())) status.setText(message);
-        status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+    private static Bitmap[] readGearArt() {
+        try {
+            byte[][] images = nativeMenuArt();
+            int end = UPGRADE_ART + UPGRADE_KEYS.length;
+            if (images == null || images.length < end) return null;
+            Bitmap[] art = new Bitmap[end];
+            for (int i = STONE_ART; i < end; i++) {
+                if (images[i] != null) art[i] = BitmapFactory.decodeByteArray(images[i], 0, images[i].length);
+            }
+            return art;
+        } catch (RuntimeException | UnsatisfiedLinkError unavailable) {
+            return null;
+        }
     }
 
-    private void updateState() {
-        boolean ready = gameState >= 0;
-        boolean camera = ready && (gameState & 4) != 0;
-        boolean busy = ready && (gameState & 16) != 0;
-        int style = ready ? gameState & 3 : -1;
-        showStatus(!ready ? "Waiting for game" : camera && tab != 2 ? "Camera active" : "");
-        for (int i = 0; i < styles.length; i++) {
-            styleButton(styles[i], style == i);
-            styles[i].setEnabled(ready && !camera && !busy && style != i);
-        }
-        int page = tab == 1 ? journalSection : tab == 0 ? 0 : -1;
-        for (int i = 0; i < tabs.length; i++) stylePrimary(tabs[i], i == page);
-        styleButton(cameraTab, tab == 2);
-        styleButton(trophiesTab, tab == 3);
-        if (mapButton != null) mapButton.setEnabled(ready && !busy && !camera);
-        if (journalMenuButton != null) journalMenuButton.setEnabled(ready && !busy && !camera);
-        if (mapCapture != null) mapCapture.setEnabled(ready && !busy && mapRequest == 0);
-        if (cameraStatus != null) {
-            cameraStatus.setText(camera ? "Camera is open" : "Camera is put away");
-            cameraButton.setText(camera ? "Camera open" : "Open camera");
-            cameraButton.setEnabled(ready && !busy && !camera);
-            hideButton.setText(camera && (gameState & 8) != 0 ? "Show viewfinder UI" : "Hide viewfinder UI");
-            hideButton.setEnabled(camera && !busy);
-            collectionButton.setEnabled(camera && !busy);
-            rollButton.setEnabled(camera && !busy);
-            captureButton.setEnabled(ready && !busy);
-        }
+    private String number(JSONObject source, String key) {
+        return String.format(Locale.US, "%,d", source.optInt(key));
     }
 
     private int dp(int value) {
         return Math.round(value * getContext().getResources().getDisplayMetrics().density);
     }
 
-    private float compactWidth() {
+    private boolean compact() {
+        return availableWidth() < 428;
+    }
+
+    private float availableWidth() {
         var config = getContext().getResources().getConfiguration();
         return config.screenWidthDp / Math.max(config.fontScale, 1f);
     }
 
-    private LinearLayout vertical() {
+    private LinearLayout column() {
         LinearLayout layout = new LinearLayout(getContext());
         layout.setOrientation(LinearLayout.VERTICAL);
         return layout;
     }
 
     private LinearLayout horizontal() {
-        LinearLayout layout = new LinearLayout(getContext());
-        layout.setOrientation(LinearLayout.HORIZONTAL);
-        return layout;
+        return new LinearLayout(getContext());
     }
 
-    private LinearLayout.LayoutParams weighted() {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
-        params.setMargins(dp(2), dp(3), dp(2), dp(3));
-        return params;
+    private LinearLayout.LayoutParams weight() {
+        return new LinearLayout.LayoutParams(0, -2, 1);
     }
 
-    private TextView label(String text, int size, int color, boolean bold) {
-        TextView label = new TextView(getContext());
-        label.setText(text);
-        label.setTextSize(size);
-        label.setTextColor(color);
-        label.setTypeface(bold ? menuBold : menuText);
-        label.setIncludeFontPadding(false);
-        label.setPadding(0, dp(3), 0, dp(3));
-        return label;
+    private LinearLayout.LayoutParams spacedButton() {
+        LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(-2, -2);
+        space.setMarginStart(dp(5));
+        return space;
+    }
+
+    private void append(LinearLayout parent, View child, int top) {
+        LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(-1, -2);
+        space.topMargin = dp(top);
+        parent.addView(child, space);
+    }
+
+    private void rule(LinearLayout layout) {
+        View line = new View(getContext());
+        line.setBackgroundColor(EDGE);
+        layout.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
+    }
+
+    private static void setText(TextView view, String value) {
+        if (!value.contentEquals(view.getText())) view.setText(value);
+    }
+
+    private TextView label(String text, int size, int color) {
+        TextView view = new TextView(getContext());
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setTypeface(TEXT);
+        view.setPadding(0, dp(2), 0, dp(2));
+        return view;
+    }
+
+    private TextView heading(String text, int size) {
+        TextView view = label(text, size, PAPER);
+        view.setTypeface(size >= 24 ? HEADING : MEDIUM);
+        view.setAccessibilityHeading(true);
+        return view;
+    }
+
+    private TextView overlayLabel(String text, int size, int color) {
+        TextView view = label(text, size, color);
+        view.setBackground(surface(INK, color == GOLD ? GOLD : 0, 5));
+        view.setPadding(dp(8), dp(4), dp(8), dp(4));
+        return view;
     }
 
     private Button button(String text, Runnable action) {
-        Button button = new Button(getContext());
-        button.setText(text);
-        button.setTextSize(15);
-        button.setIncludeFontPadding(false);
-        button.setLetterSpacing(0);
-        button.setAllCaps(false);
-        button.setMinHeight(dp(48));
-        button.setMinimumHeight(dp(48));
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setPadding(dp(9), dp(6), dp(9), dp(6));
-        button.setGravity(Gravity.CENTER);
-        button.setTypeface(menuText);
-        button.setStateListAnimator(null);
-        styleButton(button, false);
-        button.setOnClickListener(v -> action.run());
-        return button;
+        Button view = new Button(getContext());
+        view.setText(text);
+        view.setAllCaps(false);
+        view.setTextSize(14);
+        view.setTypeface(MEDIUM);
+        view.setMinWidth(dp(48));
+        view.setMinimumWidth(dp(48));
+        view.setMinHeight(dp(48));
+        view.setMinimumHeight(dp(48));
+        view.setStateListAnimator(null);
+        styleButton(view, false);
+        view.setOnClickListener(v -> action.run());
+        return view;
     }
 
-    private void styleButton(Button button, boolean selected) {
-        styleControl(button, selected, false);
-    }
-
-    private void stylePrimary(Button button, boolean selected) {
-        styleControl(button, selected, true);
-    }
-
-    private void styleControl(Button button, boolean selected, boolean primary) {
-        if (button.getBackground() instanceof MenuControl) {
-            MenuControl control = (MenuControl) button.getBackground();
-            if (control.primary == primary && control.selected == selected) return;
-        }
-        button.setSelected(selected);
-        button.setBackground(new MenuControl(primary, selected));
-        button.setPadding(dp(6), dp(10), dp(6), dp(10));
-        int foreground = primary || selected ? INK : GOLD;
+    private void styleButton(Button button, boolean primary) {
+        int fill = primary ? GOLD : PANEL;
+        button.setBackground(states(surface(fill, primary ? GOLD : CONTROL_EDGE, 6),
+                surface(fill, primary ? PAPER : GOLD, 6), surface(primary ? PAPER : SELECTED, GOLD, 6)));
+        button.setPadding(dp(10), dp(4), dp(10), dp(4));
         button.setTextColor(new ColorStateList(
                 new int[][]{new int[]{-android.R.attr.state_enabled}, new int[]{}},
-                new int[]{selected ? foreground : MUTED, foreground}));
+                new int[]{primary ? INK : MUTED, primary ? INK : PAPER}));
     }
 
-    private void styleTile(Button button, boolean selected, int radius) {
-        setTileColors(button, selected, selected ? 0xff312138 : INK, selected ? FOCUS : EDGE, radius, PAPER);
-    }
-
-    private void setTileColors(Button button, boolean selected, int color, int edge,
-                               int radius, int textColor) {
+    private void styleTab(int index, boolean selected) {
+        Button button = tabs[index];
         button.setSelected(selected);
+        String symbol = TAB_SYMBOLS[index];
+        SpannableString title = new SpannableString(symbol + "\n" + TAB_LABELS[index]);
+        title.setSpan(new ForegroundColorSpan(selected ? PINK : GOLD), 0, symbol.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        title.setSpan(new RelativeSizeSpan(1.45f), 0, symbol.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        button.setText(title);
+        button.setTextColor(selected ? 0xffffd9eb : MUTED);
+        Drawable background = selected
+                ? accentEdge(new ColorDrawable(0xff2e1a2c), Gravity.TOP, PINK, 2) : new ColorDrawable(BAR);
+        button.setBackground(states(background, surface(BAR, GOLD, 1), new ColorDrawable(SELECTED)));
+        button.setPadding(dp(3), dp(4), dp(3), dp(4));
+    }
+
+    private static StateListDrawable states(Drawable normal, Drawable focus, Drawable pressed) {
         StateListDrawable drawable = new StateListDrawable();
-        drawable.addState(new int[]{android.R.attr.state_focused}, surface(color, FOCUS, radius, 2));
-        drawable.addState(new int[]{android.R.attr.state_pressed}, surface(color, PAPER, radius, 2));
-        drawable.addState(new int[]{}, surface(color, edge, radius, selected ? 2 : 1));
-        button.setBackground(drawable);
-        button.setPadding(dp(8), dp(7), dp(8), dp(7));
-        button.setTextColor(new ColorStateList(
-                new int[][]{new int[]{-android.R.attr.state_enabled}, new int[]{}},
-                new int[]{selected ? textColor : MUTED, textColor}));
+        drawable.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        drawable.addState(new int[]{android.R.attr.state_focused}, focus);
+        drawable.addState(new int[]{}, normal);
+        return drawable;
     }
 
-    private GradientDrawable surface(int color, int edge, int radius) {
-        return surface(color, edge, radius, 1);
+    private Drawable surface(int color, int stroke, int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        if (stroke != 0) shape.setStroke(dp(1), stroke);
+        return shape;
     }
 
-    private GradientDrawable surface(int color, int edge, int radius, int stroke) {
-        GradientDrawable material = new GradientDrawable();
-        material.setColor(color);
-        material.setCornerRadius(dp(radius));
-        if (edge != 0) material.setStroke(dp(stroke), edge);
-        return material;
+    private static GradientDrawable gradient(int top, int bottom) {
+        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{top, bottom});
     }
 
-    private void setButtonArt(Button button, Drawable drawable, int size) {
-        drawable.setBounds(0, 0, dp(size), dp(size));
-        button.setCompoundDrawables(null, drawable, null, null);
-        button.setCompoundDrawablePadding(dp(3));
-    }
-
-    private abstract static class PaintedDrawable extends Drawable {
-        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
-        @Override public void setColorFilter(android.graphics.ColorFilter filter) { paint.setColorFilter(filter); }
-        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
-    }
-
-    private GradientDrawable menuGround() {
-        return new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xff1d1224, INK, 0xff17182d});
-    }
-
-    private static final class MenuBackdrop extends PaintedDrawable {
-        private final Bitmap sweep, stars;
-        private final RectF destination = new RectF();
-
-        MenuBackdrop(Bitmap sweep, Bitmap stars) {
-            this.sweep = sweep;
-            this.stars = stars;
-        }
-
-        @Override public void draw(Canvas canvas) {
-            var bounds = getBounds();
-            if (sweep != null) {
-                float width = bounds.width() * .8f;
-                float height = width * sweep.getHeight() / sweep.getWidth();
-                destination.set(bounds.right - width, bounds.bottom - height, bounds.right, bounds.bottom);
-                paint.setAlpha(43);
-                canvas.drawBitmap(sweep, null, destination, paint);
-            }
-            if (stars != null) {
-                float height = bounds.height() * .83f;
-                float width = height * stars.getWidth() / stars.getHeight();
-                float right = bounds.right - bounds.width() * .08f;
-                destination.set(right - width, bounds.bottom - height, right, bounds.bottom);
-                paint.setAlpha(78);
-                canvas.drawBitmap(stars, null, destination, paint);
-            }
-        }
-    }
-
-    private final class MenuControl extends PaintedDrawable {
-        private final boolean primary, selected;
-        private final RectF face = new RectF();
-        private final RectF strip = new RectF();
-        private final Rect crop = new Rect();
-
-        MenuControl(boolean primary, boolean selected) {
-            this.primary = primary;
-            this.selected = selected;
-        }
-
-        @Override public boolean isStateful() { return true; }
-
-        @Override protected boolean onStateChange(int[] states) {
-            invalidateSelf();
-            return true;
-        }
-
-        @Override public void draw(Canvas canvas) {
-            var bounds = getBounds();
-            float half = Math.max(dp(13), bounds.height() / 2f - dp(11));
-            face.set(bounds.left + dp(2), bounds.exactCenterY() - half,
-                    bounds.right - dp(2), bounds.exactCenterY() + half);
-            if (face.isEmpty()) return;
-            Bitmap sprite = menuArt == null ? null : primary ? menuArt.ribbon(selected) : menuArt.command(selected);
-            if (sprite == null) {
-                paint.setColor(primary ? (selected ? PINK : TEAL) : (selected ? SELECT_GOLD : INK));
-                canvas.drawRoundRect(face, half, half, paint);
-                if (!primary && !selected) drawRim(canvas, EDGE, 1);
-            } else if (primary) {
-                crop.set(12, selected ? 10 : 11, 572, selected ? 74 : 76);
-                paint.setColor(PAPER);
-                canvas.drawBitmap(sprite, crop, face, paint);
-            } else {
-                if (selected) crop.set(15, 33, 112, 94);
-                else crop.set(14, 10, 115, 55);
-                drawPlate(canvas, sprite);
-            }
-            int edge = selected ? FOCUS : 0;
-            for (int state : getState()) {
-                if (state == android.R.attr.state_pressed) edge = PAPER;
-                if (state == android.R.attr.state_focused) edge = FOCUS;
-            }
-            if (edge != 0) {
-                if (selected) {
-                    face.inset(-dp(1), -dp(2));
-                    drawRim(canvas, 0xff8d67f3, 2);
-                    face.inset(dp(1), dp(2));
-                }
-                drawRim(canvas, edge, 1);
-            }
-        }
-
-        private void drawPlate(Canvas canvas, Bitmap sprite) {
-            int left = crop.left, right = crop.right;
-            int cap = crop.height() / 2;
-            float width = Math.min(face.width() / 2, face.height() / 2);
-            paint.setColor(PAPER);
-            strip.set(face.left, face.top, face.left + width, face.bottom);
-            crop.right = left + cap;
-            canvas.drawBitmap(sprite, crop, strip, paint);
-            strip.left = strip.right;
-            strip.right = face.right - width;
-            crop.left = crop.right;
-            crop.right = right - cap;
-            if (!strip.isEmpty()) canvas.drawBitmap(sprite, crop, strip, paint);
-            strip.left = strip.right;
-            strip.right = face.right;
-            crop.left = crop.right;
-            crop.right = right;
-            canvas.drawBitmap(sprite, crop, strip, paint);
-        }
-
-        private void drawRim(Canvas canvas, int color, int width) {
-            paint.setColor(color);
-            paint.setStrokeWidth(dp(width));
-            paint.setStyle(Paint.Style.STROKE);
-            float radius = face.height() / 2;
-            canvas.drawRoundRect(face, radius, radius, paint);
-            paint.setStyle(Paint.Style.FILL);
-        }
-    }
-
-    private static final class Badge extends PaintedDrawable {
-        private final Bitmap sprite;
-        private final int color;
-        private final boolean selected;
-        private final RectF image = new RectF();
-        private Shader shine;
-
-        Badge(Bitmap sprite, int color) {
-            this(sprite, color, false);
-        }
-
-        Badge(Bitmap sprite, int color, boolean selected) {
-            this.sprite = sprite;
-            this.color = color;
-            this.selected = selected;
-        }
-
-        @Override protected void onBoundsChange(android.graphics.Rect bounds) {
-            float radius = Math.min(bounds.width(), bounds.height()) / 2f;
-            if (color == 0 || radius <= 0) return;
-            shine = new RadialGradient(bounds.exactCenterX() - radius * .13f,
-                    bounds.exactCenterY() - radius * .3f, radius * 1.2f,
-                    new int[]{0xffffecbe, color, 0xff332319},
-                    new float[]{0f, .55f, 1f}, Shader.TileMode.CLAMP);
-        }
-
-        @Override public void draw(Canvas canvas) {
-            var bounds = getBounds();
-            float x = bounds.exactCenterX(), y = bounds.exactCenterY();
-            float radius = Math.min(bounds.width(), bounds.height()) / 2f;
-            float icon = radius;
-            if (color != 0) {
-                if (selected) {
-                    paint.setColor(FOCUS);
-                    paint.setStyle(Paint.Style.STROKE);
-                    paint.setStrokeWidth(Math.max(1f, radius * .07f));
-                    canvas.drawCircle(x, y, radius * .96f, paint);
-                    paint.setStyle(Paint.Style.FILL);
-                }
-                paint.setColor(color);
-                paint.setShader(shine);
-                canvas.drawCircle(x, y, radius * .9f, paint);
-                paint.setShader(null);
-                icon *= .86f;
-            }
-            image.set(x - icon, y - icon, x + icon, y + icon);
-            canvas.drawBitmap(sprite, null, image, paint);
-        }
-
-    }
-
-    private Button row(String text, Runnable action) {
-        Button button = button(text, action);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.setMargins(0, dp(6), 0, dp(6));
-        body.addView(button, params);
-        return button;
-    }
-
-    private void heading(String text) {
-        TextView title = label(text, 19, INK, true);
-        title.setTypeface(menuHeading);
-        title.setGravity(Gravity.CENTER);
-        title.setAccessibilityHeading(true);
-        title.setBackground(surface(PINK, 0, 14));
-        title.setPadding(dp(28), dp(4), dp(28), dp(4));
-        LinearLayout.LayoutParams plaque = new LinearLayout.LayoutParams(-2, -2);
-        plaque.gravity = Gravity.CENTER;
-        plaque.setMargins(dp(8), dp(3), dp(8), dp(6));
-        body.addView(title, plaque);
-    }
-
-    private void line(LinearLayout layout, int margin) {
-        View rule = new View(getContext());
-        rule.setBackgroundColor(EDGE);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(1));
-        params.setMargins(0, dp(margin), 0, dp(margin));
-        layout.addView(rule, params);
+    private Drawable accentEdge(Drawable base, int gravity, int color, int thickness) {
+        LayerDrawable accent = new LayerDrawable(new Drawable[]{base, new ColorDrawable(color)});
+        accent.setLayerGravity(1, gravity);
+        if (gravity == Gravity.TOP) accent.setLayerHeight(1, dp(thickness));
+        else accent.setLayerWidth(1, dp(thickness));
+        return accent;
     }
 }

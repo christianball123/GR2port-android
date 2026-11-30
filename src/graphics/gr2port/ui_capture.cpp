@@ -554,7 +554,17 @@ void Writer::Draw(const UiItems::Draw& item) {
         return;
     }
     const auto [scale_x, offset_x, scale_y, offset_y] = item.viewport;
-    const u32 target = item.target != 0 ? ObjectTarget(item.target) : Scene::MaxUiTargets;
+    u32 target = item.target != 0 ? ObjectTarget(item.target) : Scene::MaxUiTargets;
+#ifdef __ANDROID__
+    if (item.companion_map && target == ui.picture && target < g_target_count) {
+        constexpr u64 CompanionMapTarget = ~u64{0};
+        const Scene::UiTarget picture = g_targets[target];
+        target = FindTarget(CompanionMapTarget, picture.width, picture.height);
+        if (target < Scene::MaxUiTargets) {
+            ui.companion_map = target + 1;
+        }
+    }
+#endif
     if (target == Scene::MaxUiTargets) {
         drop("no target");
         return;

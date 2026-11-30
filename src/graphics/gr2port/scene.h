@@ -378,6 +378,8 @@ struct UiHeader {
     /// The run that draws the photo filter's view, plus one, or 0. It reads UiCopyHandle, a copy
     /// of its target taken just before it.
     u32 copy;
+    /// The native map's offscreen target plus one, or 0 when no map was drawn.
+    u32 companion_map;
 };
 
 struct EffectHeader {

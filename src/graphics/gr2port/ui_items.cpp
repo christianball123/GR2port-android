@@ -9,6 +9,9 @@
 #include "common/logging/log.h"
 #include "core/recompiled/recompiled.h"
 #include "graphics/gr2port/hooks.h"
+#ifdef __ANDROID__
+#include "graphics/gr2port/player_control.h"
+#endif
 #include "graphics/gr2port/ui_items.h"
 #include "graphics/gr2port/ui_items_internal.h"
 
@@ -59,6 +62,10 @@ u32 g_arena_used = 0;
 bool g_started = false;
 VAddr g_target = 0;
 bool g_kept = false;
+#ifdef __ANDROID__
+bool g_companion_map = false;
+u32 g_companion_map_pools = 0;
+#endif
 VAddr g_vtable = 0;
 std::vector<Kind> g_kinds;
 u32 g_unknown_logged = 0;
@@ -133,6 +140,9 @@ void PS4_SYSV_ABI OnResolve(u32, const Hooks::Registers* registers, u64) {
 
 void Add(Draw draw) {
     draw.kept = g_kept;
+#ifdef __ANDROID__
+    draw.companion_map = g_companion_map;
+#endif
     draw.item = g_vtable;
     g_draws.push_back(draw);
 }
@@ -206,7 +216,12 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
 }
 
 void RunItem(VAddr item, bool kept) {
-    Begin(PoolOf(item));
+    const u32 pool = PoolOf(item);
+    Begin(pool);
+#ifdef __ANDROID__
+    g_companion_map = PlayerControl::IsCompanionMapItem(pool, item);
+    if (g_companion_map) g_companion_map_pools |= 1u << pool;
+#endif
     const VAddr vtable = Load<VAddr>(item);
     g_kept = kept;
     g_vtable = vtable;
@@ -225,6 +240,9 @@ void RunItem(VAddr item, bool kept) {
     if (known && kind->after != nullptr) {
         kind->after(item);
     }
+#ifdef __ANDROID__
+    g_companion_map = false;
+#endif
     Settle(first);
     g_kept = false;
     g_vtable = 0;
@@ -235,6 +253,11 @@ std::span<const Draw> Draws() {
 }
 
 void Clear() {
+#ifdef __ANDROID__
+    for (u32 pool = 0; g_companion_map_pools != 0; pool++, g_companion_map_pools >>= 1) {
+        if (g_companion_map_pools & 1u) PlayerControl::ForgetCompanionMapItems(pool);
+    }
+#endif
     g_draws.clear();
     g_arena_used = 0;
     g_started = false;

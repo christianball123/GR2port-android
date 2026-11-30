@@ -1138,7 +1138,8 @@ s32 MemoryManager::UnmapMemoryImpl(VAddr virtual_addr, u64 size) {
 }
 
 s32 MemoryManager::QueryProtection(VAddr addr, void** start, void** end, u32* prot) {
-    std::shared_lock lk{mutex};
+    std::shared_lock lk{mutex, std::defer_lock};
+    if (!tls_in_guest_copy_scope) lk.lock();
     VAddr min_query_addr = impl.SystemManagedVirtualBase();
     if (addr < min_query_addr) {
         LOG_ERROR(Kernel_Vmm, "Address {:#x} is not mapped", addr);

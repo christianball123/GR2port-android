@@ -11,11 +11,13 @@ final class FourFingerTap {
     enum Result { PASS, CAPTURE, CONSUME, TOGGLE }
 
     private static final int FINGERS = 4;
-    private static final int MAX_TAP_MS = 350;
+    static final int MAX_TAP_MS = 350;
     private final SparseArray<PointF> origins = new SparseArray<>(FINGERS);
     private boolean eligible;
     private boolean captured;
     private boolean releasing;
+
+    void disqualify() { eligible = false; }
 
     Result onTouch(MotionEvent event, float slop, boolean startEnabled) {
         int action = event.getActionMasked();

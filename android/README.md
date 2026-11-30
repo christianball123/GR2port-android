@@ -7,6 +7,10 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 The [ARM64 probe](probe/README.md) checks guest execution and Vulkan without a game dump. The game APK has reached gameplay on the AYN Thor using FEXCore and Turnip. See the [port plan](../plan.md) for verified checkpoints and open issues.
 
+On a dual-screen device with **Second Screen Companion** enabled, the **Map** tab opens the game's native map during gameplay. Tap a marker to set a waypoint in the gameplay HUD and see **Waypoint set** on the companion. The district map opens at about 3.91× zoom. Drag to browse, pinch or use **+** and **−** to zoom up to 6.4×, and use **Center on Kat** to resume following. Switch to the **World** map from the heading, or tap a row in the **Quick menu** to run a game map command.
+
+The bottom bar stays available on the map. **Missions** shows the current mission and checkpoint, plus unstarted missions available in the game's Missions menu. **Set waypoint** and **Clear waypoint** update the game's HUD waypoint. A mission stays available after you clear its waypoint. **Show objective on map** runs the game's Find Objective command. **Gear** shows equipped talismans and Power Up levels. **Camera** previews the game view and provides photo mode, viewfinder and screenshot controls. The game's picture roll opens on the main screen.
+
 The game build runs generators on the build machine and links libraries compiled for Android. Configure the root CMake project with an Android NDK toolchain for `arm64-v8a` and pass these paths:
 
 | CMake argument | What it points to |
@@ -123,7 +127,8 @@ To test the renderer without a dump, run `adb shell run-as org.gr2port.android t
 Open **Graphics Settings** in the Android launcher, select your settings, and press **Save** before pressing **Play**. The game reads those settings on startup. The in-game title and System menus also offer Graphics Settings. In those menus, press Back to save and restart when prompted.
 
 Turn on **FPS Counter** in Graphics Settings to show the rendered frame rate in the upper-right
-corner. It updates twice a second and applies when you save. Generated frames are excluded.
+corner. It updates twice a second and applies when you save. With Frame Generation enabled,
+the separate FG FPS value includes both rendered and successfully generated frames.
 
 **Upscale Sharpening** adjusts the filter used when the SDR gameplay image is enlarged to fit the screen. Off uses the original bilinear filter. Use **Render Resolution** to choose the scene size.
 
@@ -136,7 +141,7 @@ corner. It updates twice a second and applies when you save. Generated frames ar
 The game requests a 60 Hz mode at the display's current resolution when that mode is available.
 It interpolates gameplay using camera motion and retains the current HUD. It skips UI-only frames,
 camera cuts and frames without GPU headroom or a free presentation image. The **FPS Counter**
-shows the rendered rate and total presentation rate separately. Frame Generation is off by
+shows the rendered rate and total presentation rate separately (for example, `30 FPS | 60 FG FPS`). Frame Generation is off by
 default. Both features require a restart.
 
 The Android **Preset** menu offers three mobile profiles. **Custom** appears when your settings
@@ -149,6 +154,10 @@ do not match one of them.
 All three use 16:9, a 30 FPS cap, GSR 2, Frame Generation off, Low shadows, full-resolution particles, and 100% Upscale Sharpening. Balanced and Performance use 50% Shadow Draw Distance. Restart after choosing a profile so the render resolution and detail settings take effect. Existing configurations retain their saved settings until a preset is selected, although the lower tier of Adaptive 720p is now 480p.
 
 Player one can use the Android device's built-in gyro and accelerometer when the connected gamepad has no gyro. A gamepad gyro takes priority. The device sensors follow the existing motion control setting and stop when the app goes into the background.
+
+When no physical gamepad is connected, the game displays a translucent touchscreen controller with both analog sticks, L3/R3, directional and face buttons, shoulders, triggers, Options, and a two-finger touchpad. Drag the sticks or touchpad and hold buttons together using multiple fingers. Touching the overlay's pad also presses its click button.
+
+With a controller that lacks a built-in touchpad, the gameplay touchscreen acts as the PS4 touchpad. On Thor this is the top screen. Tap to click, hold for a sustained click, or swipe for touch gestures. With Type A controls, swipe up for Lunar and down for Jupiter after unlocking them. A four-finger tap still toggles the companion. When the touchscreen controller is visible, use an area outside its buttons for that shortcut.
 
 With GR2port in the foreground and the built-in controller in Xbox mode, use the Thor's serial from `adb devices -l`. Run these commands from the repository root:
 

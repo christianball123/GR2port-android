@@ -73,11 +73,14 @@ u64 g_taken = 0;
 #ifdef __ANDROID__
 std::atomic<u64> g_preview_sequence{0};
 std::atomic<u64> g_preview_requested{0};
+std::atomic<u64> g_map_requested{0};
 std::mutex g_preview_mutex;
 std::optional<Preview> g_preview;
 u64 g_preview_ready = 0;
 u64 g_preview_inflight = 0;
 bool g_save_inflight = false;
+bool g_map_inflight = false;
+Image g_map_preview;
 #endif
 
 // The game's serial, the local time to the millisecond and the screenshot's number in this run.
@@ -152,6 +155,16 @@ u64 RequestPreview() {
     return id;
 }
 
+u64 RequestMapPreview() {
+    const u64 id = ++g_preview_sequence;
+    g_map_requested.store(id);
+    return id;
+}
+
+std::optional<u32> PendingMapPreviewSlot() {
+    return g_map_inflight ? std::optional{g_slot} : std::nullopt;
+}
+
 std::optional<Preview> TakePreview(u64 request) {
     std::scoped_lock lock(g_preview_mutex);
     if (g_preview_ready != request || !g_preview) {
@@ -183,22 +196,52 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     if (g_slot != NoSlot) {
         return;
     }
-    const vk::Extent2D extent = Ui::TargetExtent(header.ui.picture);
-    const u64 bytes = u64{extent.width} * extent.height * PixelBytes;
-    if (bytes == 0) {
-        return;
-    }
-    const bool save = g_requested.exchange(false, std::memory_order_relaxed);
+    u32 target = header.ui.picture;
+    const Image* scaled = nullptr;
 #ifdef __ANDROID__
-    const u64 preview = g_preview_requested.exchange(0);
+    bool save = false;
+    u64 preview = 0;
+    bool map = false;
+    if (Ui::TargetExtent(target).width != 0) {
+        save = g_requested.exchange(false, std::memory_order_relaxed);
+        preview = g_preview_requested.exchange(0);
+    }
+    if (!save && !preview && header.ui.companion_map != 0) {
+        target = header.ui.companion_map - 1;
+        if (Ui::TargetExtent(target).width != 0) {
+            preview = g_map_requested.exchange(0);
+            map = preview != 0;
+        }
+    }
     if (!save && !preview) {
         return;
     }
 #else
-    if (!save) {
+    if (Ui::TargetExtent(target).width == 0 ||
+        !g_requested.exchange(false, std::memory_order_relaxed)) {
         return;
     }
 #endif
+    vk::Extent2D extent = Ui::TargetExtent(target);
+#ifdef __ANDROID__
+    constexpr u32 MapPreviewWidth = 1280;
+    if (map && extent.width > MapPreviewWidth) {
+        const vk::Extent2D reduced{MapPreviewWidth, extent.height * MapPreviewWidth / extent.width};
+        if (!g_map_preview.image || g_map_preview.extent != reduced) {
+            memory.Destroy(g_map_preview);
+            g_map_preview = memory.CreateImage(
+                Ui::TargetFormat, reduced,
+                vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eTransferSrc |
+                    vk::ImageUsageFlagBits::eSampled,
+                vk::ImageAspectFlagBits::eColor);
+        }
+        if (g_map_preview.image) {
+            scaled = &g_map_preview;
+            extent = reduced;
+        }
+    }
+#endif
+    const u64 bytes = u64{extent.width} * extent.height * PixelBytes;
     if (g_buffer.size < bytes) {
         memory.Destroy(g_buffer);
         g_buffer =
@@ -209,12 +252,13 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
             return;
         }
     }
-    Ui::CopyTarget(cmd, header.ui.picture, g_buffer.buffer);
+    Ui::CopyTarget(cmd, target, g_buffer.buffer, scaled);
     g_slot = slot;
     g_extent = extent;
 #ifdef __ANDROID__
     g_save_inflight = save;
     g_preview_inflight = preview;
+    g_map_inflight = map;
 #endif
 }
 
@@ -225,6 +269,7 @@ void Collect(u32 slot) {
     g_slot = NoSlot;
     auto* end = g_buffer.mapped + u64{g_extent.width} * g_extent.height * PixelBytes;
 #ifdef __ANDROID__
+    g_map_inflight = false;
     if (g_preview_inflight != 0) {
         Preview frame{g_extent.width, g_extent.height, std::vector<u8>(g_buffer.mapped, end)};
         std::scoped_lock lock(g_preview_mutex);

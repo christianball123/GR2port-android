@@ -32,7 +32,9 @@ struct Preview {
 
 // Requests a single readback without saving a screenshot or playing a sound.
 u64 RequestPreview();
+u64 RequestMapPreview();
 std::optional<Preview> TakePreview(u64 request);
+std::optional<u32> PendingMapPreviewSlot();
 #endif
 
 /// On the game's main thread, at each pad read: plays the shutter of a screenshot asked for.

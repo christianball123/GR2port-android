@@ -20,6 +20,9 @@
 #include "core/user_settings.h"
 #include "input/controller.h"
 #include "input/selected_pad.h"
+#ifdef __ANDROID__
+#include "android/app/touch_controls.h"
+#endif
 
 namespace Input {
 
@@ -436,6 +439,12 @@ void GameControllers::TryOpenSDLControllers() {
                               // Player N won't be registered at all
                 }
                 auto* c = controllers[i];
+#ifdef __ANDROID__
+                // Clear held virtual-pad input before a physical pad takes over the slot.
+                if (!c->m_sdl_gamepad && c->ReadState().connected) {
+                    c->DisconnectController();
+                }
+#endif
                 LOG_INFO(Input, "Gamepad registered for slot {}! Handle: {}", i,
                          SDL_GetGamepadID(pad));
                 slot_taken[i] = true;
@@ -478,6 +487,12 @@ void GameControllers::TryOpenSDLControllers() {
             UserManagement.LoginUser(u, 1);
         }
     }
+#ifdef __ANDROID__
+    SDL_Gamepad* primary = controllers[0]->m_sdl_gamepad;
+    AndroidTouchControls::SetPhysicalControllerPresent(
+        std::any_of(slot_taken.begin(), slot_taken.end(), [](bool taken) { return taken; }),
+        primary && SDL_GetNumGamepadTouchpads(primary) == 0);
+#endif
     SDL_free(new_joysticks);
 }
 u8 GameControllers::GetGamepadIndexFromJoystickId(SDL_JoystickID id) {

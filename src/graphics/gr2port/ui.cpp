@@ -182,7 +182,7 @@ void TargetBarrier(vk::CommandBuffer cmd, u32 target, vk::ImageLayout from, vk::
 
 // Targets rest in ShaderReadOnlyOptimal, where any draw may sample them.
 // If gain is not null, it is the rendering's second attachment.
-void BeginTarget(vk::CommandBuffer cmd, u32 target, vk::ImageView gain = {}) {
+void BeginTarget(vk::CommandBuffer cmd, u32 target, vk::ImageView gain = {}, bool clear = false) {
     TargetBarrier(
         cmd, target, vk::ImageLayout::eShaderReadOnlyOptimal,
         vk::ImageLayout::eColorAttachmentOptimal, vk::PipelineStageFlagBits2::eFragmentShader,
@@ -191,8 +191,9 @@ void BeginTarget(vk::CommandBuffer cmd, u32 target, vk::ImageView gain = {}) {
     const vk::RenderingAttachmentInfo color{
         .imageView = g_images[target].view,
         .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
-        .loadOp = vk::AttachmentLoadOp::eLoad,
+        .loadOp = clear ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad,
         .storeOp = vk::AttachmentStoreOp::eStore,
+        .clearValue = {.color = vk::ClearColorValue{.float32 = std::array<float, 4>{0, 0, 0, 1}}},
     };
     const vk::RenderingAttachmentInfo gain_color{
         .imageView = gain,
@@ -742,21 +743,46 @@ vk::Extent2D TargetExtent(u32 target) {
                                                               : vk::Extent2D{};
 }
 
-void CopyTarget(vk::CommandBuffer cmd, u32 target, vk::Buffer buffer) {
+void CopyTarget(vk::CommandBuffer cmd, u32 target, vk::Buffer buffer, const Image* scaled) {
+    const auto& dl = g_device->dispatch;
+    const auto& source = g_images[target];
+    const auto copy_stage = scaled ? vk::PipelineStageFlagBits2::eBlit
+                                   : vk::PipelineStageFlagBits2::eCopy;
     TargetBarrier(cmd, target, vk::ImageLayout::eShaderReadOnlyOptimal,
                   vk::ImageLayout::eTransferSrcOptimal,
                   vk::PipelineStageFlagBits2::eColorAttachmentOutput |
                       vk::PipelineStageFlagBits2::eFragmentShader,
-                  vk::AccessFlagBits2::eColorAttachmentWrite, vk::PipelineStageFlagBits2::eCopy,
+                  vk::AccessFlagBits2::eColorAttachmentWrite, copy_stage,
                   vk::AccessFlagBits2::eTransferRead);
+    constexpr vk::ImageSubresourceLayers layers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
+    if (scaled) {
+        ImageBarrier(*g_device, cmd, scaled->image, vk::ImageLayout::eUndefined,
+                     vk::ImageLayout::eTransferDstOptimal, vk::PipelineStageFlagBits2::eNone,
+                     vk::AccessFlagBits2::eNone, vk::PipelineStageFlagBits2::eBlit,
+                     vk::AccessFlagBits2::eTransferWrite);
+        const vk::ImageBlit blit{
+            .srcSubresource = layers,
+            .srcOffsets = std::array{vk::Offset3D{}, vk::Offset3D{
+                static_cast<s32>(source.extent.width), static_cast<s32>(source.extent.height), 1}},
+            .dstSubresource = layers,
+            .dstOffsets = std::array{vk::Offset3D{}, vk::Offset3D{
+                static_cast<s32>(scaled->extent.width), static_cast<s32>(scaled->extent.height), 1}},
+        };
+        cmd.blitImage(source.image, vk::ImageLayout::eTransferSrcOptimal, scaled->image,
+                      vk::ImageLayout::eTransferDstOptimal, blit, vk::Filter::eLinear, dl);
+        ImageBarrier(*g_device, cmd, scaled->image, vk::ImageLayout::eTransferDstOptimal,
+                     vk::ImageLayout::eTransferSrcOptimal, vk::PipelineStageFlagBits2::eBlit,
+                     vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eCopy,
+                     vk::AccessFlagBits2::eTransferRead);
+    }
+    const Image& image = scaled ? *scaled : source;
     const vk::BufferImageCopy region{
-        .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
-        .imageExtent = {g_images[target].extent.width, g_images[target].extent.height, 1},
+        .imageSubresource = layers,
+        .imageExtent = {image.extent.width, image.extent.height, 1},
     };
-    cmd.copyImageToBuffer(g_images[target].image, vk::ImageLayout::eTransferSrcOptimal, buffer,
-                          region, g_device->dispatch);
+    cmd.copyImageToBuffer(image.image, vk::ImageLayout::eTransferSrcOptimal, buffer, region, dl);
     TargetBarrier(cmd, target, vk::ImageLayout::eTransferSrcOptimal,
-                  vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eCopy,
+                  vk::ImageLayout::eShaderReadOnlyOptimal, copy_stage,
                   vk::AccessFlagBits2::eTransferRead, vk::PipelineStageFlagBits2::eFragmentShader,
                   vk::AccessFlagBits2::eShaderSampledRead);
 }
@@ -777,6 +803,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet
         MarkerFit::SetFitScale(TextScale(screen, screen));
     }
     const std::array sets{Textures::Set(), g_sampler_set};
+    bool map_cleared = false;
     for (u32 i = 0; i < count; i++) {
         const Scene::UiRun& run = runs[i];
         if (!HasImage(header, run.target) ||
@@ -807,7 +834,9 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet
             if (g_open_target != Scene::MaxUiTargets) {
                 EndTarget(cmd);
             }
-            BeginTarget(cmd, run.target);
+            const bool clear_map = !map_cleared && header.ui.companion_map == run.target + 1;
+            BeginTarget(cmd, run.target, {}, clear_map);
+            map_cleared |= clear_map;
         }
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline.pipeline, dl);
         if (g_device->dynamic_blend) {

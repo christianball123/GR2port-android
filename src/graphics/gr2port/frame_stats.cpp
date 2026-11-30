@@ -88,20 +88,23 @@ void DrawCounter() {
     ImGui::SetNextWindowPos({viewport->WorkPos.x + viewport->WorkSize.x - 8.0f,
                             viewport->WorkPos.y + 8.0f},
                            ImGuiCond_Always, {1.0f, 0.0f});
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
     if (ImGui::Begin("##fps_counter", nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs |
                          ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking |
                          ImGuiWindowFlags_NoBackground)) {
-        if (values.drawing && values.frame_generation_requested) {
-            OutlinedText(fmt::format("{:.0f} rendered FPS | {:.0f} presented FPS",
-                                     values.presented_fps,
-                                     values.presented_fps + values.generated_fps));
+        if (values.frame_generation_requested) {
+            OutlinedText(values.drawing ? fmt::format("{:.0f} FPS | {:.0f} FG FPS",
+                                                     values.presented_fps,
+                                                     values.presented_fps + values.generated_fps)
+                                        : "-- FPS | -- FG FPS");
         } else {
             OutlinedText(values.drawing ? fmt::format("{:.0f} FPS", values.presented_fps) : "-- FPS");
         }
     }
     ImGui::End();
+    ImGui::PopFont();
 }
 #endif
 

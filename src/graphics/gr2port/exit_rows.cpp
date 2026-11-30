@@ -21,6 +21,9 @@
 #include "graphics/gr2port/loading_tip.h"
 #include "graphics/gr2port/menu_kit.h"
 #include "graphics/gr2port/photo_ui.h"
+#ifdef __ANDROID__
+#include "graphics/gr2port/player_control.h"
+#endif
 
 namespace Gr2Port::ExitRows {
 
@@ -501,6 +504,9 @@ void PS4_SYSV_ABI OnDrawIcon(u64 icon, const float* matrix, u64 context) {
 }
 
 void PS4_SYSV_ABI OnDrawClip(u64 handle, u64 context) {
+#ifdef __ANDROID__
+    if (PlayerControl::DrawCompanionMapClip(handle, context, g_draw_clip)) return;
+#endif
     if (AddTitleSettings && g_title_draw_menu != 0 &&
         handle == Read<u64>(g_title_draw_menu + TitleLayout)) {
         g_title_badge_rise = 0.0f;

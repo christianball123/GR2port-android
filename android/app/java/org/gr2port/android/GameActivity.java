@@ -6,13 +6,17 @@ package org.gr2port.android;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.hardware.display.DisplayManager;
+import android.hardware.input.InputManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.view.Display;
+import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import java.io.File;
 import org.libsdl.app.SDLActivity;
@@ -23,12 +27,23 @@ public final class GameActivity extends SDLActivity {
     private boolean frameGenerationRequested;
     private DisplayManager displays;
     private CompanionPresentation companion;
+    private TouchControls touchControls;
+    private InputManager inputs;
+    private boolean resumed;
     private final FourFingerTap companionTap = new FourFingerTap();
     private final Handler companionHandler = new Handler(Looper.getMainLooper());
     private static native boolean nativeCompanionEnabled();
     private static native boolean nativeToggleCompanion();
     private static native boolean nativeWantsFrameGeneration();
     private static native void nativeSetFrameGenerationRefreshRate(float rate);
+    private static native boolean nativePhysicalControllerPresent();
+    private static native boolean nativePhysicalControllerNeedsTouchpad();
+
+    private final InputManager.InputDeviceListener inputListener = new InputManager.InputDeviceListener() {
+        @Override public void onInputDeviceAdded(int id) { updateTouchControls(); }
+        @Override public void onInputDeviceRemoved(int id) { updateTouchControls(); }
+        @Override public void onInputDeviceChanged(int id) { updateTouchControls(); }
+    };
 
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int id) { updateCompanion(); }
@@ -47,12 +62,22 @@ public final class GameActivity extends SDLActivity {
         @Override public void run() {
             if (!started) return;
             updateCompanion();
+            updateTouchControls();
             companionHandler.postDelayed(this, 500);
         }
     };
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if (!mBrokenLibraries && mLayout != null) {
+            touchControls = new TouchControls(this);
+            touchControls.setVisibility(View.GONE);
+            mLayout.setMotionEventSplittingEnabled(true);
+            mLayout.addView(touchControls, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            inputs = getSystemService(InputManager.class);
+            if (inputs != null) inputs.registerInputDeviceListener(inputListener, companionHandler);
+        }
         try {
             frameGenerationRequested = nativeWantsFrameGeneration();
         } catch (UnsatisfiedLinkError ignored) { }
@@ -73,6 +98,45 @@ public final class GameActivity extends SDLActivity {
         companionHandler.removeCallbacks(companionPoll);
         closeCompanion();
         super.onStop();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        updateTouchControls();
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        updateTouchControls();
+        super.onPause();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        if (!hasFocus && touchControls != null) touchControls.releaseAll();
+        super.onWindowFocusChanged(hasFocus);
+    }
+
+    private void updateTouchControls() {
+        if (touchControls == null) return;
+        boolean connected = nativePhysicalControllerPresent();
+        if (!connected) {
+            for (int id : InputDevice.getDeviceIds()) {
+                InputDevice device = InputDevice.getDevice(id);
+                if (device != null && !device.isVirtual() &&
+                        (device.supportsSource(InputDevice.SOURCE_GAMEPAD) ||
+                         device.supportsSource(InputDevice.SOURCE_JOYSTICK))) {
+                    connected = true;
+                    break;
+                }
+            }
+        }
+        boolean touchpadOnly = connected && nativePhysicalControllerNeedsTouchpad();
+        boolean visible = resumed && !restarting && !isFinishing() && (!connected || touchpadOnly);
+        touchControls.setTouchpadOnly(touchpadOnly);
+        if (touchControls.getVisibility() == (visible ? View.VISIBLE : View.GONE)) return;
+        if (!visible) touchControls.releaseAll();
+        touchControls.setVisibility(visible ? View.VISIBLE : View.GONE);
     }
 
     private void requestFrameGenerationMode() {
@@ -99,6 +163,8 @@ public final class GameActivity extends SDLActivity {
 
     @Override protected void onDestroy() {
         started = false;
+        if (inputs != null) inputs.unregisterInputDeviceListener(inputListener);
+        if (touchControls != null) touchControls.releaseAll();
         companionHandler.removeCallbacks(companionPoll);
         if (displays != null) displays.unregisterDisplayListener(displayListener);
         closeCompanion();
@@ -130,7 +196,18 @@ public final class GameActivity extends SDLActivity {
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         Display main = getDisplay();
-        boolean canStart = event.getActionMasked() == MotionEvent.ACTION_DOWN && started &&
+        int action = event.getActionMasked();
+        boolean onControl = false;
+        if (touchControls != null && touchControls.isShown() &&
+                (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN)) {
+            int index = event.getActionIndex();
+            int[] location = new int[2];
+            touchControls.getLocationInWindow(location);
+            onControl = touchControls.containsControl(event.getX(index) - location[0],
+                    event.getY(index) - location[1]);
+            if (onControl) companionTap.disqualify();
+        }
+        boolean canStart = action == MotionEvent.ACTION_DOWN && !onControl && started &&
                 !restarting && !isFinishing() && main != null &&
                 main.getDisplayId() == Display.DEFAULT_DISPLAY && findCompanionDisplay() != null;
         float slop = ViewConfiguration.get(this).getScaledTouchSlop();
@@ -189,6 +266,7 @@ public final class GameActivity extends SDLActivity {
             restart.putExtra(RestartActivity.GAME_PID, Process.myPid());
             startActivity(restart);
             restarting = true;
+            updateTouchControls();
             nativeSendQuit();
         });
     }

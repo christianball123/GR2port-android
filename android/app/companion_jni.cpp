@@ -33,12 +33,18 @@ namespace {
 using Input::GameController;
 using Input::GameFunctions::Style;
 using Button = Libraries::Pad::OrbisPadButtonDataOffset;
+using Gr2Port::PlayerControl::MapAction;
 
 std::atomic<bool> companion_busy{false};
 
 enum class CompanionAction : int {
-    Normal, Lunar, Jupiter, Map, Menu, Camera, HideUi, Collection, PictureRoll, Capture
+    Normal, Lunar, Jupiter, Map, Menu, Camera, HideUi, Collection, PictureRoll, Capture,
+    MapLeft, MapRight, MapUp, MapDown, MapZoomOut, MapZoomIn, MapSelect, MapBack,
+    MapMenu, MapWorld, MapCenter, MapFindObjective
 };
+static_assert(static_cast<int>(CompanionAction::MapFindObjective) -
+                  static_cast<int>(CompanionAction::MapLeft) + 1 ==
+              static_cast<int>(MapAction::FindObjective));
 
 bool IsStyle(CompanionAction action) {
     return action <= CompanionAction::Jupiter;
@@ -49,6 +55,12 @@ Button ActionButton(CompanionAction action) {
     case CompanionAction::Map: return Button::Right;
     case CompanionAction::Menu: return Button::Options;
     case CompanionAction::Camera: return Button::Up;
+    case CompanionAction::MapZoomOut: return Button::L2;
+    case CompanionAction::MapZoomIn: return Button::R2;
+    case CompanionAction::MapSelect: return Button::Cross;
+    case CompanionAction::MapBack: return Button::Circle;
+    case CompanionAction::MapMenu: return Button::Square;
+    case CompanionAction::MapWorld: return Button::Triangle;
     default: return Button::None;
     }
 }
@@ -61,7 +73,21 @@ struct CompanionPress {
 void ApplyCompanionPress(const CompanionPress& press, bool down) {
     using namespace Input::GameFunctions;
     auto* controller = press.controller;
-    if (IsStyle(press.action)) {
+    if (press.action >= CompanionAction::MapLeft && press.action <= CompanionAction::MapDown) {
+        const bool horizontal = press.action <= CompanionAction::MapRight;
+        const bool negative = press.action == CompanionAction::MapLeft ||
+                              press.action == CompanionAction::MapUp;
+        const auto axis = horizontal ? Input::Axis::LeftX : Input::Axis::LeftY;
+        const int value = negative ? 0 : 255;
+        if (down || controller->ReadState().axes[std::to_underlying(axis)] == value)
+            controller->Axis(axis, down ? value : 128, false);
+    } else if (press.action == CompanionAction::MapZoomOut ||
+               press.action == CompanionAction::MapZoomIn) {
+        const auto axis = press.action == CompanionAction::MapZoomOut
+                              ? Input::Axis::TriggerLeft : Input::Axis::TriggerRight;
+        controller->Axis(axis, down ? 255 : 0, false);
+        controller->Button(ActionButton(press.action), down);
+    } else if (IsStyle(press.action)) {
         const auto state = controller->ReadState();
         ChangeStyle(controller, static_cast<Style>(press.action), down,
                     static_cast<s16>(state.axes[1] - 128),
@@ -99,19 +125,29 @@ void SDLCALL StartCompanionPress(void* userdata) {
         finish();
         return;
     }
-    if ((*action >= CompanionAction::Collection && !camera) || (IsStyle(*action) && camera)) {
+    const bool map_action = *action >= CompanionAction::MapLeft;
+    if ((map_action && !Gr2Port::PlayerControl::NativeMapOpen()) ||
+        (!map_action && *action >= CompanionAction::Collection && !camera) ||
+        (IsStyle(*action) && camera)) {
         finish();
         return;
     }
     auto* controller = (*Common::Singleton<Input::GameControllers>::Instance())[0];
     const auto state = controller->ReadState();
     if (state.buttonsState != Button::None || state.touchpad[0].state || state.touchpad[1].state ||
-        state.axes[5] > 16) {
+        state.axes[4] > 16 || state.axes[5] > 16) {
         finish();
         return;
     }
     if (IsStyle(*action) &&
         (std::abs(state.axes[1] - 128) > 30 || std::abs(state.axes[3] - 128) > 30)) {
+        finish();
+        return;
+    }
+    if (map_action && (std::abs(state.axes[0] - 128) > 16 ||
+                       std::abs(state.axes[1] - 128) > 16 ||
+                       std::abs(state.axes[2] - 128) > 16 ||
+                       std::abs(state.axes[3] - 128) > 16)) {
         finish();
         return;
     }
@@ -130,34 +166,47 @@ void SDLCALL StartCompanionPress(void* userdata) {
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_gr2port_android_GameActivity_nativeCompanionEnabled(JNIEnv*, jclass) {
-    return Input::GameFunctions::HasObservedStyle() &&
-           Gr2Port::Settings::Get().display.second_screen_companion;
+    return Gr2Port::Settings::Get().display.second_screen_companion;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_gr2port_android_GameActivity_nativeToggleCompanion(JNIEnv*, jclass) {
-    if (!Input::GameFunctions::HasObservedStyle()) {
-        return false;
-    }
-    Gr2Port::Settings::Update([](Gr2Port::Settings::Values& values) {
+    return Gr2Port::Settings::Update([](Gr2Port::Settings::Values& values) {
         values.display.second_screen_companion = !values.display.second_screen_companion;
     });
-    return true;
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeState(JNIEnv*, jclass) {
     const int style = Input::GameFunctions::ObservedStyle();
     if (style < 0) return -1;
+    const bool companion_map = Gr2Port::PlayerControl::CompanionMapOpen();
     return style | (Gr2Port::PhotoUi::CameraOut() ? 4 : 0) |
-           (Gr2Port::PhotoUi::Hidden() ? 8 : 0) | (companion_busy.load() ? 16 : 0);
+           (Gr2Port::PhotoUi::Hidden() ? 8 : 0) | (companion_busy.load() ? 16 : 0) |
+           ((companion_map || Gr2Port::PlayerControl::NativeMapOpen()) ? 32 : 0) |
+           (companion_map ? 64 : 0) |
+           ((companion_map && Gr2Port::PlayerControl::CompanionWaypointRecentlySet()) ? 128 : 0) |
+           (companion_map ? Gr2Port::PlayerControl::CompanionMapDisplay() << 8 : 0);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeMetrics(JNIEnv* env, jclass) {
     const auto metrics = Gr2Port::PlayerControl::ReadMetrics();
+    const auto map = Gr2Port::PlayerControl::ReadMap();
+    auto areas = nlohmann::json::array();
+    for (const auto& area : map.areas) {
+        areas.push_back({area.name, area.x, area.z, area.xx, area.xz, area.zx, area.zz});
+    }
+    auto markers = nlohmann::json::array();
+    for (const auto& marker : map.markers) {
+        markers.push_back({marker.icon, marker.title, marker.x, marker.z});
+    }
     const auto payload = nlohmann::json{
         {"area", metrics.area}, {"background", metrics.background},
+        {"worldPosition", metrics.position_valid
+            ? nlohmann::json::array({metrics.world_x, metrics.world_z})
+            : nlohmann::json(nullptr)},
+        {"mapAreas", std::move(areas)}, {"mapMarkers", std::move(markers)},
         {"values", {metrics.health, metrics.health_max, metrics.gravity, metrics.special,
                     metrics.special_max, metrics.gems, metrics.position_valid ? 1 : 0,
                     metrics.x, metrics.y, metrics.z}},
@@ -470,7 +519,14 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapTile(JNIEnv* env, jclass
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeAction(JNIEnv*, jclass, jint action) {
-    if (action < 0 || action > static_cast<int>(CompanionAction::Capture) ||
+    if (action < 0 || action > static_cast<int>(CompanionAction::MapFindObjective)) return JNI_FALSE;
+    const int first_map_action = static_cast<int>(CompanionAction::MapLeft);
+    if (action >= first_map_action && Gr2Port::PlayerControl::CompanionMapOpen()) {
+        return Gr2Port::PlayerControl::SendCompanionMapAction(
+            static_cast<MapAction>(action - first_map_action + 1));
+    }
+    if (action >= static_cast<int>(CompanionAction::MapCenter) ||
+        (action >= first_map_action && !Gr2Port::PlayerControl::NativeMapOpen()) ||
         !Input::GameFunctions::HasObservedStyle() || companion_busy.exchange(true)) {
         return JNI_FALSE;
     }
@@ -483,9 +539,68 @@ Java_org_gr2port_android_CompanionPresentation_nativeAction(JNIEnv*, jclass, jin
     return JNI_TRUE;
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeMapDrag(JNIEnv*, jclass, jfloat x, jfloat y,
+                                                            jboolean active) {
+    return Gr2Port::PlayerControl::DragCompanionMap(x, y, active);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeMapTap(JNIEnv*, jclass, jfloat x, jfloat y,
+                                                           jfloat radius) {
+    return Gr2Port::PlayerControl::TapCompanionMap(x, y, radius);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeRequestMissionWaypoint(JNIEnv* env, jclass,
+                                                                          jstring mission, jboolean clear) {
+    if (!mission) return 0;
+    const char* code = env->GetStringUTFChars(mission, nullptr);
+    if (!code) return 0;
+    std::string id(code);
+    env->ReleaseStringUTFChars(mission, code);
+    return static_cast<jlong>(Gr2Port::PlayerControl::RequestMissionWaypoint(std::move(id), clear));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeMissionWaypointResult(JNIEnv*, jclass, jlong request) {
+    return Gr2Port::PlayerControl::MissionWaypointResult(static_cast<u64>(request));
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeRequestPreview(JNIEnv*, jclass) {
     return Input::GameFunctions::HasObservedStyle() ? Gr2Port::Screenshot::RequestPreview() : 0;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeSetMapRequested(JNIEnv*, jclass, jboolean requested) {
+    Gr2Port::PlayerControl::SetCompanionMapRequested(requested);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeRequestMapFrame(JNIEnv*, jclass) {
+    if (Gr2Port::PlayerControl::CompanionMapOpen()) return Gr2Port::Screenshot::RequestMapPreview();
+    return Gr2Port::PlayerControl::NativeMapOpen() ? Gr2Port::Screenshot::RequestPreview() : 0;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeMapFrame(JNIEnv* env, jclass, jlong request) {
+    auto frame = Gr2Port::Screenshot::TakePreview(static_cast<u64>(request));
+    if (!frame || (!Gr2Port::PlayerControl::CompanionMapOpen() &&
+                   !Gr2Port::PlayerControl::NativeMapOpen())) return nullptr;
+    const size_t count = frame->rgba.size();
+    if (!frame->width || !frame->height || count != u64{frame->width} * frame->height * 4 ||
+        count > 64 * 1024 * 1024) return nullptr;
+    for (size_t i = 3; i < count; i += 4) frame->rgba[i] = 255;
+    const std::array<u32, 2> extent{frame->width, frame->height};
+    auto data = env->NewByteArray(static_cast<jsize>(sizeof(extent) + count));
+    if (data) {
+        env->SetByteArrayRegion(data, 0, sizeof(extent),
+                                reinterpret_cast<const jbyte*>(extent.data()));
+        env->SetByteArrayRegion(data, sizeof(extent), static_cast<jsize>(count),
+                                reinterpret_cast<const jbyte*>(frame->rgba.data()));
+    }
+    return data;
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL

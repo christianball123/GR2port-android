@@ -1807,6 +1807,12 @@ void Thread::Frame(const SceneRing::Packet& packet) {
     PassTimes::Collect(slot_index);
     Photo::Collect(slot_index);
     Screenshot::Collect(slot_index);
+#ifdef __ANDROID__
+    if (const auto map_slot = Screenshot::PendingMapPreviewSlot();
+        map_slot && d.device.getFenceStatus(slots[*map_slot].done, dl) == vk::Result::eSuccess) {
+        Screenshot::Collect(*map_slot);
+    }
+#endif
     if (slot.snapshot) {
         slot.snapshot = false;
         SaveSnapshot();
