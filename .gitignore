@@ -422,3 +422,56 @@ cmake-build-*
 
 # Nix Result symlink
 result
+
+# Local credentials and signing material
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_ed25519
+credentials.json
+secrets.json
+keystore.properties
+local.properties
+
+# PS4 game packages, extracted dumps and save data
+*.[Pp][Kk][Gg]
+*.[Ff][Pp][Kk][Gg]
+*.[Pp][Ss][Aa][Rr][Cc]
+*.zar
+*.self
+*.sprx
+eboot.bin
+param.sfo
+sce_sys/
+sce_module/
+savedata/
+*.sav
+*.save
+/CUSA[0-9][0-9][0-9][0-9][0-9]*/
+/game/
+/game_dump/
+/game_dumps/
+/saves/
+/story-seeds/
+
+# Android build outputs and local tooling
+.gradle/
+.cxx/
+*.apk
+*.aab
+*.apks
+*.idsig
+*.hprof
+*.dmp
+/.t3/
+/.codex/
+/.agents/
