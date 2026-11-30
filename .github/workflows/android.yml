@@ -1,0 +1,163 @@
+# SPDX-FileCopyrightText: 2026 GR2port Android contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+name: Android ARM64
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      JOBS: 4
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+      ANDROID_API: 33
+    steps:
+      - name: Free space for native builds
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android/sdk/ndk
+          df -h .
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install build tools and Android SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake pkg-config g++ make python3 curl unzip
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          ndk="$ANDROID_SDK_ROOT/ndk/30.0.16248370"
+          if [[ ! -f "$ndk/source.properties" ]]; then
+            if ! sdkmanager 'ndk;30.0.16248370'; then
+              curl --fail --location --retry 3 https://dl.google.com/android/repository/android-ndk-r30-linux.zip -o "$RUNNER_TEMP/ndk.zip"
+              echo "5107f898313790e449e87eee2183d9a20602dee9  $RUNNER_TEMP/ndk.zip" | sha1sum -c -
+              unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
+              mkdir -p "$ANDROID_SDK_ROOT/ndk"
+              mv "$RUNNER_TEMP/android-ndk-r30" "$ndk"
+              rm "$RUNNER_TEMP/ndk.zip"
+            fi
+          fi
+          grep -E '^Pkg.Revision *= *30\.0\.16248370[[:space:]]*$' "$ndk/source.properties"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          df -h .
+      - name: Validate asset-free benchmark manifests
+        run: |
+          python3 -m compileall -q android/scripts
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, 'android/scripts')
+          from thor_benchmark import read_manifest
+          manifests = sorted(Path('android/benchmarks').glob('*.json'))
+          assert manifests, 'No benchmark manifests found'
+          for manifest in manifests:
+              read_manifest(manifest)
+          print(f'Validated {len(manifests)} benchmark manifests')
+          PY
+      - name: Build host generators
+        run: |
+          cmake -S android/host-tools -B out/android-host-tools -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/android-host-tools --target gr2-android-host-tools
+      - name: Fetch pinned Android dependencies
+        run: |
+          fetch_revision() {
+            git init "$3"
+            git -C "$3" remote add origin "$1"
+            git -C "$3" fetch --depth 1 origin "$2"
+            git -C "$3" checkout --detach FETCH_HEAD
+            test "$(git -C "$3" rev-parse HEAD)" = "$2"
+          }
+          fetch_revision https://github.com/FFmpeg/FFmpeg.git 3a0867c2bfda4a4d4309ca1a8cbdc6175e67f587 out/ffmpeg-source
+          fetch_revision https://github.com/FEX-Emu/FEX.git f2b679f6028ce1c38875233aecfcf5d3f8ebecec out/fex-source
+          fetch_revision https://github.com/revvv991/uncharted-android.git aa151a51852be858e0a66e18a8c67c814c56fa97 out/uncharted-source
+          fetch_revision https://github.com/bylaws/libadrenotools.git 8fae8ce254dfc1344527e05301e43f37dea2df80 out/adrenotools-source
+          fetch_revision https://github.com/xXJSONDeruloXx/ps4-pkg-tools.git 45baedaa29b8da42b3c6fe912800d2fa4119834b out/ps4-pkg-tools
+          git -C out/fex-source submodule update --init --depth 1 --jobs 4 -- \
+            External/fmt External/xxhash External/range-v3 External/unordered_dense \
+            External/rpmalloc External/jemalloc_glibc External/vixl External/zydis Source/Common/cpp-optparse
+          git -C out/adrenotools-source submodule update --init --recursive --depth 1 --jobs 4
+          git -C out/ps4-pkg-tools submodule update --init --depth 1 -- \
+            externals/cryptopp externals/cryptopp-cmake externals/zlib
+          for patch in "$PWD"/out/uncharted-source/android/scripts/port-arm64/patches/fex-*.patch; do
+            git -C out/fex-source apply --whitespace=nowarn "$patch"
+          done
+          git -C out/ps4-pkg-tools apply "$PWD/android/patches/ps4-pkg-tool.patch"
+      - name: Build FFmpeg and FEXCore
+        run: |
+          bash android/scripts/build-ffmpeg.sh out/ffmpeg-source "$ANDROID_NDK_HOME" out/android-ffmpeg
+          bash android/scripts/build-fexcore.sh out/fex-source out/uncharted-source "$ANDROID_NDK_HOME" out/fex-android
+      - name: Build ARM64 game and import smoke executable
+        run: |
+          host_tools="$PWD/out/android-host-tools/bin"
+          cmake -S . -B out/android-game-configure -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=33 -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGR2_HOST_PROTOC="$host_tools/protoc" -DGR2_HOST_GLSLANG="$host_tools/glslang" \
+            -DGR2_HOST_SPIRV_OPT="$host_tools/spirv-opt" -DGR2_HOST_FONT_EMBED="$host_tools/gr2-font-embed" \
+            -DGR2_ANDROID_FFMPEG_DIR="$PWD/out/android-ffmpeg/install" -DGR2_ANDROID_FEX=ON \
+            -DGR2_FEX_SOURCE_DIR="$PWD/out/fex-source" -DGR2_FEX_BUILD_DIR="$PWD/out/fex-android" \
+            -DGR2_ANDROID_ADRENOTOOLS_DIR="$PWD/out/adrenotools-source"
+          cmake --build out/android-game-configure --target gr2port gr2-fex-import-smoke \
+            main_hook file_redirect_hook gsl_alloc_hook hook_impl
+      - name: Build Android package extractor
+        run: |
+          cmake -S out/ps4-pkg-tools -B out/android-pkg-tool -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-33 -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_PKG_QT_GUI=OFF \
+            -DCMAKE_EXE_LINKER_FLAGS='-Wl,-z,max-page-size=16384'
+          cmake --build out/android-pkg-tool --target ps4-pkg-tool
+      - name: Fetch and verify Turnip driver
+        run: |
+          curl --fail --location --retry 3 https://github.com/revvv991/uncharted-android/releases/download/v0.3.8/uncharted-android-0.3.8.apk -o out/uncharted.apk
+          echo '256a9ac2a2bf80c215f3c2d2e820cf0ccb74874e20bd28d059c6d2bbebfc7df0  out/uncharted.apk' | sha256sum -c -
+          unzip -p out/uncharted.apk lib/arm64-v8a/libvulkan_freedreno.so > out/libvulkan_freedreno.so
+          echo 'adef7df9cdaf1d7a768f40a5cbc600821dfa97597ca54d64be4324cb953dd7ed  out/libvulkan_freedreno.so' | sha256sum -c -
+      - name: Package and verify stock and Turnip debug APKs
+        run: |
+          tools="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p out/android-app out/artifacts
+          "$tools/llvm-strip" --strip-debug -o out/android-app/libgr2port.so out/android-game-configure/libgr2port.so
+          common=(--sdk "$ANDROID_SDK_ROOT" --jdk "$JAVA_HOME" --library out/android-app/libgr2port.so --pkg-tool out/android-pkg-tool/ps4-pkg-tool)
+          if "$tools/llvm-readelf" -d out/android-app/libgr2port.so | grep -F '[libc++_shared.so]'; then
+            common+=(--libcxx "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so")
+          fi
+          python3 android/scripts/package_game.py "${common[@]}" --output out/android-app/gr2port-stock-debug.apk
+          python3 android/scripts/package_game.py "${common[@]}" --turnip-driver out/libvulkan_freedreno.so \
+            --hooks-dir out/android-game-configure/adrenotools/src/hook --output out/android-app/gr2port-turnip-debug.apk
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          licenses = {'assets/licenses/ps4-pkg-tool.txt', 'assets/licenses/GPL-2.0.txt', 'assets/licenses/gsr2.txt'}
+          for apk in Path('out/android-app').glob('*.apk'):
+              with ZipFile(apk) as archive:
+                  assets = {name for name in archive.namelist() if name.startswith('assets/')}
+                  assert assets == licenses, (apk, assets)
+                  assert all(name.startswith('lib/arm64-v8a/') for name in archive.namelist() if name.startswith('lib/'))
+          PY
+          cp out/android-app/*.apk out/artifacts/
+          cp out/android-game-configure/gr2-fex-import-smoke out/artifacts/
+          (cd out/artifacts && sha256sum *.apk gr2-fex-import-smoke > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gr2port-android-arm64-${{ github.sha }}
+          path: out/artifacts/
+          if-no-files-found: error
+          retention-days: 14

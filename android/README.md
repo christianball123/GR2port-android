@@ -7,6 +7,12 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 The [ARM64 probe](probe/README.md) checks guest execution and Vulkan without a game dump. The game APK has reached gameplay on the AYN Thor using FEXCore and Turnip. See the [port plan](../plan.md) for verified checkpoints and open issues.
 
+## GitHub Actions builds
+
+The [Android ARM64 workflow](../.github/workflows/android.yml) builds the pinned host tools, Android dependencies, native game library, import smoke executable and package extractor on Ubuntu. It runs on branch pushes, pull requests and manual dispatches. Download `gr2port-android-arm64-<commit>` from the successful run's Artifacts section. The archive contains stock Vulkan and Turnip debug APKs, the ARM64 import smoke executable and SHA-256 checksums, retained for 14 days.
+
+The workflow validates benchmark manifests and checks APK signatures, 16 KiB native library and ZIP alignment, and the absence of game assets. The import smoke executable still needs an ARM64 Android device to run. Each CI run generates its own debug signing key, so upgrading an APK from another run may require uninstalling it first. Back up saves before uninstalling. Both APKs from the same run share a signing key.
+
 On a dual-screen device with **Second Screen Companion** enabled, the **Map** tab opens the game's native map during gameplay. Tap a marker to set a waypoint in the gameplay HUD and see **Waypoint set** on the companion. The district map opens at about 3.91× zoom. Drag to browse, pinch or use **+** and **−** to zoom up to 6.4×, and use **Center on Kat** to resume following. Switch to the **World** map from the heading, or tap a row in the **Quick menu** to run a game map command.
 
 The bottom bar stays available on the map. **Missions** shows the current mission and checkpoint, plus unstarted missions available in the game's Missions menu. **Set waypoint** and **Clear waypoint** update the game's HUD waypoint. A mission stays available after you clear its waypoint. **Show objective on map** runs the game's Find Objective command. **Gear** shows equipped talismans and Power Up levels. **Camera** previews the game view and provides photo mode, viewfinder and screenshot controls. The game's picture roll opens on the main screen.
