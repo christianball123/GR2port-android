@@ -7,6 +7,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 *Gravity Rush 2* on ARM64 Android, with a Vulkan renderer, handheld graphics presets, and built-in support for the AYN Thor's lower screen.
 
+[![Add to Obtainium](https://img.shields.io/badge/Add%20to-Obtainium-2563eb)](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Fgabew100%2FGR2port-android)
+
 [Install and launch](#install-and-launch) · [Build the APK](#build-the-debug-apk)
 
 ![Kat stands on cracked orange ground beneath a luminous sphere in Episode 19](docs/screenshots/thor-episode-19.png)
