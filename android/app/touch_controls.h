@@ -4,5 +4,5 @@
 #pragma once
 
 namespace AndroidTouchControls {
-void SetPhysicalControllerPresent(bool present, bool needs_touchpad);
+void SetPrimaryGamepad(bool present, bool has_touchpad);
 }

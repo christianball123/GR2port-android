@@ -6,13 +6,11 @@ package org.gr2port.android;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.hardware.display.DisplayManager;
-import android.hardware.input.InputManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.view.Display;
-import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -22,13 +20,14 @@ import java.io.File;
 import org.libsdl.app.SDLActivity;
 
 public final class GameActivity extends SDLActivity {
+    private static final int TOUCH_HIDDEN = 0;
+    private static final int TOUCHPAD_ONLY = 2;
     private boolean restarting;
     private boolean started;
     private boolean frameGenerationRequested;
     private DisplayManager displays;
     private CompanionPresentation companion;
     private TouchControls touchControls;
-    private InputManager inputs;
     private boolean resumed;
     private final FourFingerTap companionTap = new FourFingerTap();
     private final Handler companionHandler = new Handler(Looper.getMainLooper());
@@ -36,14 +35,7 @@ public final class GameActivity extends SDLActivity {
     private static native boolean nativeToggleCompanion();
     private static native boolean nativeWantsFrameGeneration();
     private static native void nativeSetFrameGenerationRefreshRate(float rate);
-    private static native boolean nativePhysicalControllerPresent();
-    private static native boolean nativePhysicalControllerNeedsTouchpad();
-
-    private final InputManager.InputDeviceListener inputListener = new InputManager.InputDeviceListener() {
-        @Override public void onInputDeviceAdded(int id) { updateTouchControls(); }
-        @Override public void onInputDeviceRemoved(int id) { updateTouchControls(); }
-        @Override public void onInputDeviceChanged(int id) { updateTouchControls(); }
-    };
+    private static native int nativeTouchControlsMode();
 
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int id) { updateCompanion(); }
@@ -75,8 +67,6 @@ public final class GameActivity extends SDLActivity {
             mLayout.setMotionEventSplittingEnabled(true);
             mLayout.addView(touchControls, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            inputs = getSystemService(InputManager.class);
-            if (inputs != null) inputs.registerInputDeviceListener(inputListener, companionHandler);
         }
         try {
             frameGenerationRequested = nativeWantsFrameGeneration();
@@ -119,21 +109,9 @@ public final class GameActivity extends SDLActivity {
 
     private void updateTouchControls() {
         if (touchControls == null) return;
-        boolean connected = nativePhysicalControllerPresent();
-        if (!connected) {
-            for (int id : InputDevice.getDeviceIds()) {
-                InputDevice device = InputDevice.getDevice(id);
-                if (device != null && !device.isVirtual() &&
-                        (device.supportsSource(InputDevice.SOURCE_GAMEPAD) ||
-                         device.supportsSource(InputDevice.SOURCE_JOYSTICK))) {
-                    connected = true;
-                    break;
-                }
-            }
-        }
-        boolean touchpadOnly = connected && nativePhysicalControllerNeedsTouchpad();
-        boolean visible = resumed && !restarting && !isFinishing() && (!connected || touchpadOnly);
-        touchControls.setTouchpadOnly(touchpadOnly);
+        int mode = nativeTouchControlsMode();
+        boolean visible = resumed && !restarting && !isFinishing() && mode != TOUCH_HIDDEN;
+        touchControls.setTouchpadOnly(mode == TOUCHPAD_ONLY);
         if (touchControls.getVisibility() == (visible ? View.VISIBLE : View.GONE)) return;
         if (!visible) touchControls.releaseAll();
         touchControls.setVisibility(visible ? View.VISIBLE : View.GONE);
@@ -163,7 +141,6 @@ public final class GameActivity extends SDLActivity {
 
     @Override protected void onDestroy() {
         started = false;
-        if (inputs != null) inputs.unregisterInputDeviceListener(inputListener);
         if (touchControls != null) touchControls.releaseAll();
         companionHandler.removeCallbacks(companionPoll);
         if (displays != null) displays.unregisterDisplayListener(displayListener);

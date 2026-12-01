@@ -489,9 +489,8 @@ void GameControllers::TryOpenSDLControllers() {
     }
 #ifdef __ANDROID__
     SDL_Gamepad* primary = controllers[0]->m_sdl_gamepad;
-    AndroidTouchControls::SetPhysicalControllerPresent(
-        std::any_of(slot_taken.begin(), slot_taken.end(), [](bool taken) { return taken; }),
-        primary && SDL_GetNumGamepadTouchpads(primary) == 0);
+    AndroidTouchControls::SetPrimaryGamepad(primary != nullptr,
+                                           primary && SDL_GetNumGamepadTouchpads(primary) > 0);
 #endif
     SDL_free(new_joysticks);
 }

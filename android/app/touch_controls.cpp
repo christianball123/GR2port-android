@@ -25,8 +25,10 @@ constexpr int touch_click = 15;
 constexpr int left_stick = 16;
 constexpr int right_stick = 17;
 constexpr int first_touch = 18;
-std::atomic<bool> physical_controller_present{};
-std::atomic<bool> physical_controller_needs_touchpad{};
+
+// These values match GameActivity.java.
+enum class Mode : jint { Hidden = 0, Gamepad = 1, TouchpadOnly = 2 };
+std::atomic<Mode> mode{Mode::Gamepad};
 
 struct ControlInput {
     int control;
@@ -62,19 +64,14 @@ void SDLCALL ApplyInput(void* userdata) {
 
 } // namespace
 
-void AndroidTouchControls::SetPhysicalControllerPresent(bool present, bool needs_touchpad) {
-    physical_controller_present.store(present, std::memory_order_relaxed);
-    physical_controller_needs_touchpad.store(needs_touchpad, std::memory_order_relaxed);
+void AndroidTouchControls::SetPrimaryGamepad(bool present, bool has_touchpad) {
+    const Mode next = !present ? Mode::Gamepad : has_touchpad ? Mode::Hidden : Mode::TouchpadOnly;
+    mode.store(next, std::memory_order_relaxed);
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_org_gr2port_android_GameActivity_nativePhysicalControllerNeedsTouchpad(JNIEnv*, jclass) {
-    return physical_controller_needs_touchpad.load(std::memory_order_relaxed);
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_org_gr2port_android_GameActivity_nativePhysicalControllerPresent(JNIEnv*, jclass) {
-    return physical_controller_present.load(std::memory_order_relaxed);
+extern "C" JNIEXPORT jint JNICALL
+Java_org_gr2port_android_GameActivity_nativeTouchControlsMode(JNIEnv*, jclass) {
+    return static_cast<jint>(mode.load(std::memory_order_relaxed));
 }
 
 extern "C" JNIEXPORT void JNICALL
