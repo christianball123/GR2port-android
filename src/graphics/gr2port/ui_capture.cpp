@@ -573,7 +573,12 @@ void Writer::Draw(const UiItems::Draw& item) {
     const auto [scale_x, offset_x, scale_y, offset_y] = item.viewport;
     u32 target = item.target != 0 ? ObjectTarget(item.target) : Scene::MaxUiTargets;
 #ifdef __ANDROID__
-    if (item.companion_map && target == ui.picture && target < g_target_count) {
+    if (item.companion_map) {
+        // The companion has its own picture. Its map decorations also enter the game's
+        // shared HUD glow layer, which is composited over the main display.
+        if (target != ui.picture || target >= g_target_count) {
+            return;
+        }
         constexpr u64 CompanionMapTarget = ~u64{0};
         const Scene::UiTarget picture = g_targets[target];
         target = FindTarget(CompanionMapTarget, picture.width, picture.height);
