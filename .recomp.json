@@ -3,5 +3,9 @@
   "game": "Gravity Rush 2",
   "system": "PS4",
   "type": "recomp",
-  "status": "released"
+  "project": "GR2port-android",
+  "status": "in-progress",
+  "targets": ["Android"],
+  "toolchain": "FEXCore",
+  "approach": "Android fork of GR2port. FEXCore translates the original PS4 x86-64 game code on ARM64 at runtime."
 }
