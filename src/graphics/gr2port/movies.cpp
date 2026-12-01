@@ -12,7 +12,9 @@
 #include <fmt/ranges.h>
 
 #include "common/logging/log.h"
+#include "common/memory_patcher.h"
 #include "core/libraries/avplayer/avplayer.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/gr2port/capture.h"
 #include "graphics/gr2port/capture_math.h"
 #include "graphics/gr2port/hooks.h"
@@ -23,6 +25,35 @@ namespace Gr2Port::Movies {
 namespace {
 
 using Capture::Load;
+
+bool FixPrepareOrder(VAddr module_base) {
+    constexpr VAddr address = 0x1325700;
+    // Dispatch can invoke the preparation callback inline. Initialize the controller state
+    // before dispatch so the callback's completed state cannot be overwritten on return.
+    constexpr std::array<u8, 15> original{
+        0xe8, 0x0b, 0x62, 0x1f, 0x00, // call 0x151b910
+        0xc7, 0x83, 0x68, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    constexpr std::array<u8, 15> fixed{
+        0xc7, 0x83, 0x68, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0xe8, 0x01, 0x62, 0x1f, 0x00}; // same call, relocated by ten bytes
+    if (address - Hooks::CodeBase + original.size() > MemoryPatcher::g_eboot_image_size) {
+        return false;
+    }
+    auto* const site = const_cast<u8*>(Hooks::Code(module_base, address));
+    if (std::memcmp(site, fixed.data(), fixed.size()) == 0) {
+        return true;
+    }
+    if (std::memcmp(site, original.data(), original.size()) != 0) {
+        return false;
+    }
+    const auto site_address = reinterpret_cast<VAddr>(site);
+    Core::Recompiled::CheckWrite(site_address, fixed.size());
+    std::memcpy(site, fixed.data(), fixed.size());
+#ifdef GR2_ANDROID_FEX
+    Core::Recompiled::Invalidate(site_address, fixed.size());
+#endif
+    return true;
+}
 
 // FUN_01519400(player): returns 1 when it copied a new frame. The player holds its AvPlayer at
 // +0x8, the frame's record at +0x90 when done, and the record it holds before the first frame at
@@ -305,6 +336,11 @@ void PS4_SYSV_ABI OnKeep(u32, const Hooks::Arguments* arguments, u64 result) {
 
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_base = module_base;
+    if (FixPrepareOrder(module_base)) {
+        LOG_INFO(Render_Vulkan, "GR2port movies: preparation state ordering fixed");
+    } else {
+        LOG_ERROR(Render_Vulkan, "GR2port movies: preparation dispatch is not the expected code");
+    }
     return Hooks::Hooked(Hooks::ObserveReturn(module_base, Update, c, capacity, &OnUpdate, 0)) &&
            Hooks::Hooked(Hooks::ObserveReturn(module_base, Keep, c, capacity, &OnKeep, 0));
 }
