@@ -44,6 +44,8 @@ The full upstream merge has 46 conflicting files. The geometry/tessellation remo
 
 The [Android ARM64 workflow](.github/workflows/android.yml) defines clean-checkout builds of the stock and Turnip debug APKs, benchmark manifest validation, asset-free packaging checks, 16 KiB ELF and ZIP alignment checks, and signature verification. It also builds the ARM64 import smoke executable for device testing. On November 30, 2026, at `ca144b62` plus CI changes, `actionlint` 1.7.7, `python -m compileall -q android/scripts` and `thor_benchmark.read_manifest` for all 31 manifests passed on Windows. Hosted build completion and physical runtime verification are pending.
 
+Android ARM64 runs #14–#19 and #21 on December 1 failed during SDK setup with `sdkmanager: command not found` (exit 127). The workflow provisions the Android command-line tools and SDK packages using the pinned `android-actions/setup-android` action. The original fix at `25909a9a` passed [hosted run #8](https://github.com/gabew100/GR2port-android/actions/runs/46489413230). Applied to `fa3a93ed`, `actionlint 1.7.7 .github/workflows/android.yml` and `git diff --check main...HEAD` passed. A hosted build of the updated branch is pending.
+
 ### In-app game import
 
 On November 29 at `1eb5b340` plus local changes, the Android launcher gained a setup screen for selecting the user's PS4 base game FPKG and matching v1.11 update. The bundled ARM64 extractor stages the two dumps, reports progress, and invokes the shared game checks before publishing the installation and launching the game. The existing extracted-dump staging route remains available.

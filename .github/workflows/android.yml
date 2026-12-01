@@ -37,11 +37,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Set up Android command-line tools
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
       - name: Install build tools and Android SDK
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build cmake pkg-config g++ make python3 curl unzip
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
           ndk="$ANDROID_SDK_ROOT/ndk/30.0.16248370"
           if [[ ! -f "$ndk/source.properties" ]]; then
             if ! sdkmanager 'ndk;30.0.16248370'; then
