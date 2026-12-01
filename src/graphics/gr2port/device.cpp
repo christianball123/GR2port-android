@@ -21,7 +21,7 @@
 #include "graphics/gr2port/pipeline.h"
 #include "graphics/gr2port/upscaler.h"
 
-#ifdef GR2_ANDROID_TURNIP
+#ifdef GR2_ANDROID_ADRENOTOOLS
 #include "android/app/turnip.h"
 #endif
 
@@ -137,16 +137,16 @@ bool HasValidation(const Device& d) {
     });
 }
 
-bool CreateInstance(Device& d, PFN_vkGetInstanceProcAddr turnip) {
-    const auto get_proc = turnip ? turnip : reinterpret_cast<PFN_vkGetInstanceProcAddr>(
-                                              SDL_Vulkan_GetVkGetInstanceProcAddr());
+bool CreateInstance(Device& d, PFN_vkGetInstanceProcAddr custom_loader) {
+    const auto get_proc = custom_loader ? custom_loader : reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+                                                            SDL_Vulkan_GetVkGetInstanceProcAddr());
     if (get_proc == nullptr) {
         LOG_ERROR(Render_Vulkan, "GR2port: no Vulkan loader: {}", SDL_GetError());
         return false;
     }
     d.dispatch.init(get_proc);
     std::vector<const char*> extensions;
-    if (turnip) {
+    if (custom_loader) {
         extensions = {VK_KHR_SURFACE_EXTENSION_NAME, "VK_KHR_android_surface"};
     } else {
         Uint32 count = 0;
@@ -198,13 +198,14 @@ bool CreateInstance(Device& d, PFN_vkGetInstanceProcAddr turnip) {
     return true;
 }
 
-bool CreateWindowSurface(SDL_Window* window, Device& d, [[maybe_unused]] PFN_vkGetInstanceProcAddr turnip) {
+bool CreateWindowSurface(SDL_Window* window, Device& d,
+                         [[maybe_unused]] PFN_vkGetInstanceProcAddr custom_loader) {
     VkSurfaceKHR surface = VK_NULL_HANDLE;
-#ifdef GR2_ANDROID_TURNIP
-    if (turnip) {
-        const auto result = Android::CreateSurface(window, d.instance, turnip, &surface);
+#ifdef GR2_ANDROID_ADRENOTOOLS
+    if (custom_loader) {
+        const auto result = Android::CreateSurface(window, d.instance, custom_loader, &surface);
         if (result != VK_SUCCESS) {
-            LOG_ERROR(Render_Vulkan, "GR2port: no Turnip surface: {}",
+            LOG_ERROR(Render_Vulkan, "GR2port: no custom Vulkan surface: {}",
                       vk::to_string(static_cast<vk::Result>(result)));
             return false;
         }
@@ -232,7 +233,7 @@ std::optional<u32> PresentFamily(const Device& d, vk::PhysicalDevice gpu) {
     return std::nullopt;
 }
 
-bool PickGpu(SDL_Window* window, Device& d, PFN_vkGetInstanceProcAddr turnip) {
+bool PickGpu(SDL_Window* window, Device& d, PFN_vkGetInstanceProcAddr custom_loader) {
     const auto [result, gpus] = d.instance.enumeratePhysicalDevices(d.dispatch);
     if (result != vk::Result::eSuccess) {
         LOG_ERROR(Render_Vulkan, "GR2port: could not enumerate Vulkan GPUs: {}",
@@ -253,7 +254,7 @@ bool PickGpu(SDL_Window* window, Device& d, PFN_vkGetInstanceProcAddr turnip) {
             LOG_INFO(Render_Vulkan, "GR2port: {} lacks {}", name, missing);
             continue;
         }
-        if (!d.surface && !CreateWindowSurface(window, d, turnip)) {
+        if (!d.surface && !CreateWindowSurface(window, d, custom_loader)) {
             return false;
         }
         const std::optional<u32> family = PresentFamily(d, gpu);
@@ -298,11 +299,11 @@ void ImageBarrier(const Device& device, vk::CommandBuffer cmd, vk::Image image,
 }
 
 bool CreateDevice(SDL_Window* window, Device& d) {
-    PFN_vkGetInstanceProcAddr turnip = nullptr;
-#ifdef GR2_ANDROID_TURNIP
-    turnip = Android::TurnipGetProcAddress();
+    PFN_vkGetInstanceProcAddr custom_loader = nullptr;
+#ifdef GR2_ANDROID_ADRENOTOOLS
+    custom_loader = Android::CustomVulkanGetProcAddress();
 #endif
-    if (!CreateInstance(d, turnip) || !PickGpu(window, d, turnip)) {
+    if (!CreateInstance(d, custom_loader) || !PickGpu(window, d, custom_loader)) {
         return false;
     }
 

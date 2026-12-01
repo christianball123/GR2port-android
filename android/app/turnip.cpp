@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 GR2port Android contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <array>
 #include <filesystem>
 #include <string>
 
@@ -19,7 +20,7 @@
 namespace Gr2Port::Android {
 namespace {
 
-std::string NativeLibraryDirectory() {
+std::array<std::string, 2> DriverPaths() {
     auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
     if (!env || env->PushLocalFrame(8) != JNI_OK) {
         return {};
@@ -27,54 +28,62 @@ std::string NativeLibraryDirectory() {
     const auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
     const auto activity_class = activity ? env->GetObjectClass(activity) : nullptr;
     const auto method = activity_class
-                            ? env->GetMethodID(activity_class, "getApplicationInfo",
-                                               "()Landroid/content/pm/ApplicationInfo;")
+                            ? env->GetMethodID(activity_class, "getVulkanDriverConfiguration",
+                                               "()[Ljava/lang/String;")
                             : nullptr;
-    const auto info = method ? env->CallObjectMethod(activity, method) : nullptr;
-    const auto info_class = info ? env->GetObjectClass(info) : nullptr;
-    const auto field = info_class ? env->GetFieldID(info_class, "nativeLibraryDir", "Ljava/lang/String;")
-                                  : nullptr;
-    const auto value = field ? static_cast<jstring>(env->GetObjectField(info, field)) : nullptr;
-    std::string directory;
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-    } else if (value) {
-        if (const auto* path = env->GetStringUTFChars(value, nullptr)) {
-            directory = path;
+    const auto values = method ? static_cast<jobjectArray>(env->CallObjectMethod(activity, method))
+                               : nullptr;
+    std::array<std::string, 2> paths;
+    if (values && !env->ExceptionCheck() && env->GetArrayLength(values) == 2) {
+        for (jsize i = 0; i < 2; ++i) {
+            const auto value = static_cast<jstring>(env->GetObjectArrayElement(values, i));
+            if (!value) break;
+            const char* path = env->GetStringUTFChars(value, nullptr);
+            if (!path) break;
+            paths[i] = path;
             env->ReleaseStringUTFChars(value, path);
-        } else if (env->ExceptionCheck()) {
-            env->ExceptionClear();
         }
     }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
     env->PopLocalFrame(nullptr);
-    return directory;
+    return paths;
 }
 
 } // namespace
 
-PFN_vkGetInstanceProcAddr TurnipGetProcAddress() {
+PFN_vkGetInstanceProcAddr CustomVulkanGetProcAddress() {
     static const auto proc = []() -> PFN_vkGetInstanceProcAddr {
-        auto directory = NativeLibraryDirectory();
-        if (directory.empty()) {
+        auto [hooks, library] = DriverPaths();
+        if (hooks.empty() || library.empty()) {
             return nullptr;
         }
-        directory += '/';
-        constexpr char Driver[] = "libvulkan_freedreno.so";
+        const std::filesystem::path path{library};
         std::error_code ec;
-        if (!std::filesystem::is_regular_file(directory + Driver, ec)) {
+        if (!std::filesystem::is_regular_file(path, ec)) {
+            LOG_ERROR(Render_Vulkan, "GR2port: selected Vulkan driver is missing: {}",
+                      path.filename().string());
             return nullptr;
         }
+        hooks += '/';
+        const auto directory = path.parent_path().string() + '/';
+        const auto name = path.filename().string();
+        LOG_INFO(Render_Vulkan, "GR2port: trying Android Vulkan driver {}", name);
         void* loader = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM, nullptr,
-                                                 directory.c_str(), directory.c_str(), Driver,
+                                                 hooks.c_str(), directory.c_str(), name.c_str(),
                                                  nullptr, nullptr);
-        if (!loader) {
+        const auto get_proc = loader ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+                                           dlsym(loader, "vkGetInstanceProcAddr"))
+                                     : nullptr;
+        if (!get_proc) {
             const char* error = dlerror();
-            LOG_ERROR(Render_Vulkan, "GR2port: could not open Turnip: {}",
+            LOG_ERROR(Render_Vulkan, "GR2port: could not open Vulkan driver {}: {}", name,
                       error ? error : "driver setup failed");
-            return nullptr;
+            if (loader) dlclose(loader);
         }
         // The loader stays open for the lifetime of its instances and devices.
-        return reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(loader, "vkGetInstanceProcAddr"));
+        return get_proc;
     }();
     return proc;
 }

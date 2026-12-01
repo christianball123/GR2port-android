@@ -285,6 +285,10 @@ public final class GameActivity extends SDLActivity {
         return new String[] { "gr2port" };
     }
 
+    public String[] getVulkanDriverConfiguration() {
+        return GpuDrivers.nativeConfiguration(this);
+    }
+
     @Override
     protected String[] getArguments() {
         final File game = GameImport.gameDirectory(this);

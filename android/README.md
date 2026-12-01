@@ -118,7 +118,7 @@ python android/scripts/package_game.py --sdk "$ANDROID_SDK_ROOT" --jdk "$JAVA_HO
     --output out/android-app/gr2port-debug.apk
 ```
 
-For an APK that uses the system Vulkan driver, omit both `--turnip-driver` and `--hooks-dir`. Packaging checks that each native library is AArch64 and has 16 KiB-aligned ELF load segments, then verifies the signed APK and its ZIP alignment. Runtime checks on a 16 KiB device are still pending.
+Omit `--turnip-driver` to start with System Vulkan. Include `--hooks-dir` and build with `GR2_ANDROID_ADRENOTOOLS_DIR` to keep ZIP import available in that APK. Omit both packaging flags for a system-only APK. Packaging checks that each native library is AArch64 and has 16 KiB-aligned ELF load segments, then verifies the signed APK and its ZIP alignment. Runtime checks on a 16 KiB device are still pending.
 
 Install the APK and open **GR2port**. On a new install, choose the base game FPKG and matching 1.11 update FPKG from your own dump, then press **Install game**. The app extracts the packages under its external files directory and shows **Play** after validation. Leave space for the extracted files alongside the source packages. File providers that cannot offer direct file access may require a temporary copy of the package being extracted. The importer supports repacked PS4 FPKGs. Official encrypted PlayStation packages are unsupported. The APK contains no game files. Keep the debug signing key and APK under ignored `out/`.
 
@@ -131,6 +131,8 @@ To test the renderer without a dump, run `adb shell run-as org.gr2port.android t
 ## Drive the AYN Thor from ADB
 
 Open **Graphics Settings** in the Android launcher, select your settings, and press **Save** before pressing **Play**. The game reads those settings on startup. The in-game title and System menus also offer Graphics Settings. In those menus, press Back to save and restart when prompted.
+
+In the launcher, open **Graphics Settings → GPU Driver** to choose **System Vulkan**, **Bundled Turnip** if included in the APK, or **Import and use driver ZIP**. Use an Android ARM64 AdrenoTools package with `meta.json` and its `libraryName` `.so` at the root of the ZIP. GR2port keeps one imported driver in private storage and replaces it only after the new package passes validation. Driver choices save when selected and apply at the next game launch. If a driver fails or renders incorrectly, reopen the launcher and choose **System Vulkan** or **Bundled Turnip**. The `GR2port: renderer device` line in the app log identifies the driver the renderer actually used.
 
 Turn on **FPS Counter** in Graphics Settings to show the rendered frame rate in the upper-right
 corner. It updates twice a second and applies when you save. With Frame Generation enabled,

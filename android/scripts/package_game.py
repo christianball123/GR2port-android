@@ -88,10 +88,11 @@ def main():
     libraries = {"libgr2port.so": args.library, "libgr2_pkg_tool.so": args.pkg_tool}
     if args.libcxx:
         libraries["libc++_shared.so"] = args.libcxx
-    if bool(args.turnip_driver) != bool(args.hooks_dir):
-        parser.error("--turnip-driver and --hooks-dir must be provided together")
+    if args.turnip_driver and not args.hooks_dir:
+        parser.error("--turnip-driver requires --hooks-dir")
     if args.turnip_driver:
         libraries["libvulkan_freedreno.so"] = args.turnip_driver
+    if args.hooks_dir:
         for name in ("libmain_hook.so", "libfile_redirect_hook.so", "libgsl_alloc_hook.so",
                      "libhook_impl.so"):
             libraries[name] = args.hooks_dir / name

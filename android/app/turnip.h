@@ -9,7 +9,7 @@ struct SDL_Window;
 
 namespace Gr2Port::Android {
 
-PFN_vkGetInstanceProcAddr TurnipGetProcAddress();
+PFN_vkGetInstanceProcAddr CustomVulkanGetProcAddress();
 VkResult CreateSurface(SDL_Window* window, VkInstance instance, PFN_vkGetInstanceProcAddr proc,
                        VkSurfaceKHR* surface);
 

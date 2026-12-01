@@ -7,8 +7,14 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.app.DialogFragment;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -16,17 +22,25 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class LauncherGraphics extends DialogFragment {
     private static final String EDITS = "edits";
+    private static final int PICK_DRIVER = 1;
+    private static DriverImport activeDriverImport;
     private final ArrayList<Button> buttons = new ArrayList<>();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable driverPoll = this::refreshDriver;
     private JSONArray edits = new JSONArray();
     private JSONArray rows;
     private TextView error;
+    private Button driverButton;
+    private TextView driverStatus;
     private AlertDialog choiceDialog;
 
     private static native String readSettings(String path, String edits, boolean save);
@@ -56,6 +70,13 @@ public final class LauncherGraphics extends DialogFragment {
         list.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(list);
         content.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+        if (GpuDrivers.supportsCustomDrivers(activity)) {
+            driverButton = addSetting(list, this::showDriverChoices);
+            driverStatus = new TextView(activity);
+            driverStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            driverStatus.setVisibility(View.GONE);
+            list.addView(driverStatus, new LinearLayout.LayoutParams(-1, -2));
+        }
         buttons.clear();
         rows = query(edits, false);
         if (rows == null) {
@@ -63,13 +84,7 @@ public final class LauncherGraphics extends DialogFragment {
         } else {
             for (int index = 0; index < rows.length(); ++index) {
                 final int position = index;
-                Button button = new Button(activity);
-                button.setAllCaps(false);
-                button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-                button.setMinHeight(dp(56));
-                button.setOnClickListener(view -> showChoices(position));
-                buttons.add(button);
-                list.addView(button, new LinearLayout.LayoutParams(-1, -2));
+                buttons.add(addSetting(list, () -> showChoices(position)));
             }
             updateLabels();
         }
@@ -84,6 +99,7 @@ public final class LauncherGraphics extends DialogFragment {
     @Override
     public void onStart() {
         super.onStart();
+        refreshDriver();
         Button save = ((AlertDialog) getDialog()).getButton(DialogInterface.BUTTON_POSITIVE);
         save.setEnabled(rows != null);
         save.setOnClickListener(view -> {
@@ -97,6 +113,7 @@ public final class LauncherGraphics extends DialogFragment {
 
     @Override
     public void onStop() {
+        handler.removeCallbacks(driverPoll);
         if (choiceDialog != null) {
             choiceDialog.dismiss();
         }
@@ -111,6 +128,107 @@ public final class LauncherGraphics extends DialogFragment {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private Button addSetting(LinearLayout list, Runnable action) {
+        Button button = new Button(getActivity());
+        button.setAllCaps(false);
+        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        button.setMinHeight(dp(56));
+        button.setOnClickListener(view -> action.run());
+        list.addView(button, new LinearLayout.LayoutParams(-1, -2));
+        return button;
+    }
+
+    private void showDriverChoices() {
+        Activity activity = getActivity();
+        List<GpuDrivers.Choice> choices = GpuDrivers.choices(activity);
+        GpuDrivers.Choice current = GpuDrivers.selected(activity);
+        CharSequence[] labels = new CharSequence[choices.size() + 1];
+        int selected = -1;
+        for (int i = 0; i < choices.size(); ++i) {
+            GpuDrivers.Choice choice = choices.get(i);
+            labels[i] = choice.label;
+            if (choice.id.equals(current.id)) selected = i;
+        }
+        labels[choices.size()] = choices.stream().anyMatch(choice -> choice.id.equals("imported"))
+                ? "Replace imported driver…" : "Import and use driver ZIP…";
+        choiceDialog = new AlertDialog.Builder(activity)
+                .setTitle("GPU driver for next launch")
+                .setSingleChoiceItems(labels, selected, (dialog, index) -> {
+                    dialog.dismiss();
+                    if (index == choices.size()) {
+                        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                        try {
+                            startActivityForResult(picker, PICK_DRIVER);
+                        } catch (ActivityNotFoundException error) {
+                            showDriverStatus("Android’s file picker is unavailable.");
+                        }
+                        return;
+                    }
+                    try {
+                        GpuDrivers.select(activity, choices.get(index));
+                        showDriverStatus("Driver saved for the next launch.");
+                        refreshDriver();
+                    } catch (IOException error) {
+                        showDriverStatus("The driver choice could not be saved.");
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+        choiceDialog.setOnDismissListener(dialog -> choiceDialog = null);
+    }
+
+    @Override
+    public void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_DRIVER || result != Activity.RESULT_OK || data == null ||
+                data.getData() == null || activeDriverImport != null) return;
+        Context context = getActivity().getApplicationContext();
+        Uri document = data.getData();
+        DriverImport job = new DriverImport();
+        activeDriverImport = job;
+        new Thread(() -> {
+            try {
+                GpuDrivers.importZip(context, document);
+                job.result = "Driver imported for the next launch.";
+            } catch (JSONException error) {
+                job.result = "The driver ZIP has an invalid meta.json.";
+            } catch (IOException error) {
+                job.result = "Driver import failed. " + error.getMessage();
+            } catch (SecurityException error) {
+                job.result = "Android could not open the driver ZIP.";
+            }
+        }, "GR2port-driver-import").start();
+        refreshDriver();
+    }
+
+    private void refreshDriver() {
+        handler.removeCallbacks(driverPoll);
+        if (driverButton == null || getActivity() == null) return;
+        DriverImport job = activeDriverImport;
+        String result = job == null ? null : job.result;
+        boolean importing = job != null && result == null;
+        driverButton.setText("GPU Driver\n" + GpuDrivers.selected(getActivity()).label);
+        driverButton.setEnabled(!importing);
+        if (importing) {
+            showDriverStatus("Importing GPU driver…");
+            handler.postDelayed(driverPoll, 200);
+        } else if (job != null) {
+            activeDriverImport = null;
+            showDriverStatus(result);
+        }
+    }
+
+    private void showDriverStatus(String message) {
+        if (message.equals(driverStatus.getText().toString())) return;
+        driverStatus.setText(message);
+        driverStatus.setVisibility(View.VISIBLE);
+    }
+
+    private static final class DriverImport {
+        volatile String result;
     }
 
     private JSONArray query(JSONArray changes, boolean save) {

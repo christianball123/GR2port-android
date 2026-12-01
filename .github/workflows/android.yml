@@ -139,9 +139,10 @@ jobs:
           if "$tools/llvm-readelf" -d out/android-app/libgr2port.so | grep -F '[libc++_shared.so]'; then
             common+=(--libcxx "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so")
           fi
+          common+=(--hooks-dir out/android-game-configure/adrenotools/src/hook)
           python3 android/scripts/package_game.py "${common[@]}" --output out/android-app/gr2port-stock-debug.apk
           python3 android/scripts/package_game.py "${common[@]}" --turnip-driver out/libvulkan_freedreno.so \
-            --hooks-dir out/android-game-configure/adrenotools/src/hook --output out/android-app/gr2port-turnip-debug.apk
+            --output out/android-app/gr2port-turnip-debug.apk
           python3 - <<'PY'
           from pathlib import Path
           from zipfile import ZipFile

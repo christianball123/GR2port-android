@@ -1133,7 +1133,7 @@ if (ANDROID)
         target_link_libraries(gr2_android_turnip PRIVATE adrenotools SDL3::Headers Vulkan::Headers fmt::fmt)
         target_link_libraries(gr2port PRIVATE gr2_android_turnip)
         set_property(SOURCE src/graphics/gr2port/device.cpp APPEND PROPERTY
-                     COMPILE_DEFINITIONS GR2_ANDROID_TURNIP=1)
+                     COMPILE_DEFINITIONS GR2_ANDROID_ADRENOTOOLS=1)
     endif()
     if (ANDROID_ABI STREQUAL "arm64-v8a")
         # Xbyak emits code for the PS4 guest.
