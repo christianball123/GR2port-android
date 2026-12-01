@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 GR2port Android contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+name: Bug Report
+description: Report a crash, gameplay bug, graphics issue, or other problem with GR2port for Android.
+title: "[BUG]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before reporting, check the [Known Issues](https://github.com/gabew100/GR2port-android/issues/1) and [existing reports](https://github.com/gabew100/GR2port-android/issues).
+        Use a supported v1.11 game dump. Do not attach game files, keys, or other copyrighted game data.
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked the known issues and searched for an existing report of this bug.
+          required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: GR2port version
+      description: Enter the APK release version or commit hash for a development build.
+      placeholder: "Example: 0.1.0-alpha.1"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device model
+      placeholder: "Example: AYN Thor"
+    validations:
+      required: true
+  - type: input
+    id: android_version
+    attributes:
+      label: Android version
+      placeholder: "Example: Android 13"
+    validations:
+      required: true
+  - type: input
+    id: chipset
+    attributes:
+      label: Chipset / GPU
+      description: Enter both if known. If unsure, enter Unknown.
+      placeholder: "Example: Snapdragon 8 Gen 2 / Adreno 740"
+    validations:
+      required: true
+  - type: input
+    id: gpu_driver
+    attributes:
+      label: Vulkan GPU driver
+      description: Specify the system driver, bundled Turnip, or a custom driver and its version if known.
+      placeholder: "Example: Bundled Turnip 26.2.5"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: What happens? Include any error messages.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the episode, mission, location, or menu where the issue occurs, if applicable.
+      placeholder: |
+        1. Launch the game.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should happen instead?
+    validations:
+      required: false
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often does the bug occur?
+      options:
+        - Every time
+        - Sometimes
+        - Only once so far
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Relevant settings or workarounds
+      description: Include graphics preset, resolution, frame generation, controller or touch controls, and Second Screen Companion settings as relevant. Mention anything that temporarily fixes the problem.
+    validations:
+      required: false
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Logs, screenshots, or video
+      description: |
+        Attach screenshots or recordings if helpful. For crashes, attach an Android logcat capture if possible (adb logcat -d > gr2port-log.txt).
+        Review logs for personal information before uploading.
+    validations:
+      required: false

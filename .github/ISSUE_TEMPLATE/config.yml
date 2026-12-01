@@ -1,10 +1,10 @@
-# SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+# SPDX-FileCopyrightText: 2026 GR2port Android contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 blank_issues_enabled: false
 contact_links:
-  - name: Discord
-    url: https://discord.gg/bFJxfftGW6
-    about: Get direct support and hang out with us
-  - name: Wiki
-    url: https://github.com/shadps4-emu/shadPS4/wiki
-    about: Information, guides, etc.
+  - name: Known Issues
+    url: https://github.com/gabew100/GR2port-android/issues/1
+    about: Check the list of known bugs before submitting a report.
+  - name: Installation and documentation
+    url: https://github.com/gabew100/GR2port-android#readme
+    about: Read the device requirements, installation instructions, and controls guide.
