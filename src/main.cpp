@@ -48,7 +48,17 @@
 #include "launcher/launcher.h"
 #endif
 
+#ifdef GR2_FEX_IMPORT_SMOKE
+int Gr2FexImportSmoke();
+#endif
+
 int main(int argc, char* argv[]) {
+#ifdef GR2_FEX_IMPORT_SMOKE
+    // Linux AArch64: checks the FEX guest backend without a game dump.
+    if (argc >= 2 && std::string(argv[1]) == "--fex-import-smoke") {
+        return Gr2FexImportSmoke();
+    }
+#endif
     // GR2port: the catcher's watcher outside the game is this executable, started by the game.
     if (argc >= 3 && std::string(argv[1]) == Gr2Port::Catcher::Outside::Option) {
         return Gr2Port::Catcher::Outside::Run(static_cast<u32>(std::strtoul(argv[2], nullptr, 10)));

@@ -1,0 +1,58 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 GR2port Android contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# GR2port AppImage launcher for Linux AArch64 (ArmadaOS on the AYN Thor: Adreno 740, Mesa Turnip).
+HERE="$(dirname "$(readlink -f "$0")")"
+export APPDIR="${APPDIR:-$HERE}"
+export PATH="$HERE/usr/bin:$PATH"
+export QT_PLUGIN_PATH="${QT_PLUGIN_PATH:-$HERE/usr/plugins}"
+
+# Game Mode (gamescope): the Qt launcher is most reliable through XWayland there.
+if [ -n "$GAMESCOPE_WAYLAND_DISPLAY" ] && [ -z "$QT_QPA_PLATFORM" ]; then
+	export QT_QPA_PLATFORM=xcb
+fi
+
+# A bigger Mesa shader cache, so Turnip keeps the game's pipelines between launches.
+export MESA_SHADER_CACHE_MAX_SIZE="${MESA_SHADER_CACHE_MAX_SIZE:-4G}"
+
+# Max CPU + GPU clocks while the game runs (restored on exit). Off: GR2PORT_MAX_CLOCKS=0
+# Asks for the password ONCE (one-time setup), then runs silently every launch.
+# Redo the setup: GR2PORT_SETUP_CLOCKS=1   Undo: sudo rm /etc/sudoers.d/gr2port-maxclock
+if [ "${GR2PORT_MAX_CLOCKS:-1}" = 1 ] && [ -f "$HERE/usr/bin/gr2port-maxclock.sh" ]; then
+	_gpid=$$
+	_inst=/etc/gr2port/gr2port-maxclock
+	_cfgdir="${XDG_CONFIG_HOME:-$HOME/.config}/gr2port"
+	_declined="$_cfgdir/maxclock-setup-declined"
+	_ready() {
+		[ -x "$_inst" ] && cmp -s "$_inst" "$HERE/usr/bin/gr2port-maxclock.sh" \
+			&& sudo -n "$_inst" --check >/dev/null 2>&1
+	}
+	if [ "$(id -u)" = 0 ]; then
+		( /bin/sh "$HERE/usr/bin/gr2port-maxclock.sh" "$_gpid" >/dev/null 2>&1 & ) || :
+	elif _ready; then
+		( sudo -n "$_inst" "$_gpid" >/dev/null 2>&1 & ) || :
+	elif [ ! -f "$_declined" ] || [ "${GR2PORT_SETUP_CLOCKS:-0}" = 1 ]; then
+		# One-time setup: the only password prompt
+		_tmp="${XDG_RUNTIME_DIR:-/tmp}/gr2port-maxclock-setup-$(id -u)"
+		mkdir -p "$_tmp" && chmod 700 "$_tmp"
+		cp "$HERE/usr/bin/gr2port-maxclock.sh" "$HERE/usr/bin/gr2port-maxclock-setup.sh" "$_tmp/" 2>/dev/null || :
+		_ok=1
+		if command -v pkexec >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+			pkexec /bin/sh "$_tmp/gr2port-maxclock-setup.sh" "$_tmp/gr2port-maxclock.sh" "$(id -un)" && _ok=0
+		elif [ -t 0 ]; then
+			sudo /bin/sh "$_tmp/gr2port-maxclock-setup.sh" "$_tmp/gr2port-maxclock.sh" "$(id -un)" && _ok=0
+		fi
+		rm -rf "$_tmp"
+		if [ "$_ok" = 0 ] && _ready; then
+			rm -f "$_declined"
+			( sudo -n "$_inst" "$_gpid" >/dev/null 2>&1 & ) || :
+		else
+			# Cancelled or not possible: don't ask again on every launch
+			mkdir -p "$_cfgdir" && : > "$_declined"
+			>&2 echo "gr2port: max clocks not set up (run once with GR2PORT_SETUP_CLOCKS=1 to retry)"
+		fi
+	fi
+fi
+
+exec "$HERE/usr/bin/gr2port" "$@"

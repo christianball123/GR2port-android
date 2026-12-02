@@ -1,0 +1,104 @@
+# SPDX-FileCopyrightText: 2026 GR2port Android contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+# Linux AArch64 AppImage for ArmadaOS on the AYN Thor: the desktop launcher and renderer, with the
+# Android port's FEXCore guest backend running the game's x86-64 code.
+name: ArmadaOS ARM64 AppImage
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: armada-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    env:
+      CC: clang-19
+      CXX: clang++-19
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 3G
+      CCACHE_COMPILERCHECK: content
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19 mold ccache ninja-build cmake pkg-config file \
+            build-essential python3 curl libx11-dev libxext-dev libwayland-dev libdecor-0-dev \
+            libxkbcommon-dev libgles2-mesa-dev libfuse2 libasound2-dev libpulse-dev \
+            libopenal-dev libudev-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev \
+            libxrandr-dev libxfixes-dev uuid-dev qt6-base-dev qt6-wayland qt6-wayland-dev \
+            libvulkan-dev desktop-file-utils
+          clang-19 --version
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: armada-ccache-${{ github.sha }}
+          restore-keys: armada-ccache-
+
+      - name: Build FEXCore for Linux AArch64
+        run: |
+          armada/build-fexcore-linux.sh "$RUNNER_TEMP/fexwork" | tee "$RUNNER_TEMP/fex.env"
+          grep -E '^FEX_(SOURCE|BUILD)=' "$RUNNER_TEMP/fex.env" >> "$GITHUB_ENV"
+
+      - name: Configure GR2port
+        run: |
+          cmake --fresh -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+            -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=mold" -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=mold" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DGR2_ANDROID_FEX=ON -DGR2_FEX_SOURCE_DIR="$FEX_SOURCE" -DGR2_FEX_BUILD_DIR="$FEX_BUILD"
+
+      - name: Build GR2port
+        run: cmake --build build --target gr2port --parallel "$(nproc)"
+
+      - name: FEX guest import smoke test
+        run: |
+          mkdir -p "$RUNNER_TEMP/smoke" && cp build/gr2port "$RUNNER_TEMP/smoke/"
+          cd "$RUNNER_TEMP/smoke"
+          set -o pipefail
+          timeout 300 ./gr2port --fex-import-smoke 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+          for marker in GR2_FEX_GAME_IMPORT_OK GR2_FEX_FIBER_OK GR2_FEX_FIBER_MIGRATION_OK \
+                        GR2_FEX_UNALIGNED_OK GR2_FEX_CALLRET_OK GR2_FEX_TSC_OK GR2_FEX_SNPRINTF_OK; do
+            grep -q "$marker" "$RUNNER_TEMP/smoke.log"
+          done
+
+      - name: Package AppImage
+        run: |
+          ccache -s || true
+          armada/package-appimage.sh build out
+          sha256sum out/GR2port-Thor-aarch64.AppImage | tee out/GR2port-Thor-aarch64.AppImage.sha256
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GR2port-Thor-aarch64-${{ github.sha }}
+          path: out/*
+          retention-days: 14
+
+      - name: Publish the "thor-latest" release
+        if: github.ref == 'refs/heads/armada-linux-arm64' || github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete thor-latest --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create thor-latest -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "GR2port for ArmadaOS (AYN Thor) - ${GITHUB_SHA::7}" \
+            --notes "Linux ARM64 AppImage for ArmadaOS on the AYN Thor, built from ${GITHUB_SHA}. See armada/README.md." \
+            out/GR2port-Thor-aarch64.AppImage out/GR2port-Thor-aarch64.AppImage.sha256

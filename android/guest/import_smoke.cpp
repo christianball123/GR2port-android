@@ -221,7 +221,13 @@ bool TestFiberMigration() {
 
 } // namespace
 
-int main() {
+// Linux AArch64 builds this test into the game executable (gr2port --fex-import-smoke), because
+// the game there is an executable rather than a shared library.
+#ifndef GR2_FEX_SMOKE_ENTRY
+#define GR2_FEX_SMOKE_ENTRY main
+#endif
+
+int GR2_FEX_SMOKE_ENTRY() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::puts("Initializing FEX");
     Core::Recompiled::Configure();

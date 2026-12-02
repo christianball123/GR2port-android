@@ -3,12 +3,17 @@
 
 include_guard(GLOBAL)
 
-if (NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
-    message(FATAL_ERROR "The GR2port FEXCore build requires arm64-v8a Android")
+# arm64-v8a Android, or Linux on AArch64 (ArmadaOS and other desktop distributions).
+if (ANDROID)
+    if (NOT ANDROID_ABI STREQUAL "arm64-v8a")
+        message(FATAL_ERROR "The GR2port FEXCore build requires arm64-v8a Android")
+    endif()
+elseif (NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ARCHITECTURE STREQUAL "arm64"))
+    message(FATAL_ERROR "The GR2port FEXCore build requires arm64-v8a Android or Linux on AArch64")
 endif()
 
 set(GR2_FEX_SOURCE_DIR "" CACHE PATH "Patched FEXCore source checkout")
-set(GR2_FEX_BUILD_DIR "" CACHE PATH "FEXCore Android build directory")
+set(GR2_FEX_BUILD_DIR "" CACHE PATH "FEXCore build directory (Android or Linux AArch64)")
 if (NOT EXISTS "${GR2_FEX_SOURCE_DIR}/FEXCore/include/FEXCore/Core/Context.h" OR
     NOT EXISTS "${GR2_FEX_BUILD_DIR}/FEXCore/Source/libFEXCore.a")
     message(FATAL_ERROR "Set GR2_FEX_SOURCE_DIR and GR2_FEX_BUILD_DIR; see android/README.md")
@@ -58,11 +63,17 @@ set(fex_archives
 )
 foreach(archive IN LISTS fex_archives)
     if (NOT EXISTS "${GR2_FEX_BUILD_DIR}/${archive}")
-        message(FATAL_ERROR "Missing Android FEXCore archive: ${GR2_FEX_BUILD_DIR}/${archive}")
+        message(FATAL_ERROR "Missing FEXCore archive: ${GR2_FEX_BUILD_DIR}/${archive}")
     endif()
     get_filename_component(archive_name "${archive}" NAME)
     target_link_options(gr2_fexcore INTERFACE "LINKER:--exclude-libs,${archive_name}")
 endforeach()
 list(TRANSFORM fex_archives PREPEND "${GR2_FEX_BUILD_DIR}/")
 string(JOIN "," fex_group ${fex_archives})
-target_link_libraries(gr2_fexcore INTERFACE "$<LINK_GROUP:RESCAN,${fex_group}>" atomic dl log m)
+if (ANDROID)
+    target_link_libraries(gr2_fexcore INTERFACE "$<LINK_GROUP:RESCAN,${fex_group}>" atomic dl log m)
+else()
+    # Linux: the Android logging calls go to a small stand-in (android/linux/android/log.h).
+    target_include_directories(gr2_fexcore INTERFACE "${CMAKE_CURRENT_LIST_DIR}/../linux")
+    target_link_libraries(gr2_fexcore INTERFACE "$<LINK_GROUP:RESCAN,${fex_group}>" atomic dl m pthread)
+endif()

@@ -50,8 +50,9 @@ constexpr VAddr USER_MIN = 0x7000000000ULL;
 constexpr VAddr SYSTEM_RESERVED_MAX = 0xFFFFFFFFFULL;
 constexpr VAddr USER_MIN = 0x1000000000ULL;
 #endif
-#if defined(__ANDROID__)
-// Leave the upper half of a 39-bit Android userspace for native mappings.
+#if defined(__ANDROID__) || defined(GR2_ANDROID_FEX)
+// Leave the upper half of a 39-bit Android userspace for native mappings. Linux AArch64 with FEX
+// uses the same layout: FEX runs the guest at its own addresses, beside the host's mappings.
 constexpr VAddr USER_MAX = 0x3FFFFFFFFFULL;
 #elif defined(__linux__)
 // Linux maps the GR2port executable around here, so limit the user maximum
@@ -728,8 +729,8 @@ struct AddressSpace::Impl {
             mmap(reinterpret_cast<void*>(USER_MIN), user_size, protection_flags, map_flags, -1, 0));
 #else
         const auto virtual_size = system_managed_size + system_reserved_size + user_size;
-#if defined(__ANDROID__) || (defined(ARCH_X86_64) && !defined(__FreeBSD__))
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(GR2_ANDROID_FEX) || (defined(ARCH_X86_64) && !defined(__FreeBSD__))
+#if defined(__ANDROID__) || defined(GR2_ANDROID_FEX)
         // A native thread can map memory after we read /proc/self/maps.
         map_flags = (map_flags & ~MAP_FIXED) | MAP_FIXED_NOREPLACE;
 #endif
@@ -749,7 +750,7 @@ struct AddressSpace::Impl {
             if (mapped == base) {
                 continue;
             }
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(GR2_ANDROID_FEX)
             if (mapped != MAP_FAILED) {
                 // Older kernels may treat MAP_FIXED_NOREPLACE as an address hint.
                 munmap(mapped, size);
