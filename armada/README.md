@@ -32,6 +32,12 @@ Your saves, settings and logs go in a `userdata` folder next to the AppImage.
 
 Add the AppImage to Steam as a non-Steam game and start it from Game Mode. Keep Steam running so the Thor's built-in controller works. Do the first start in Desktop Mode, because Game Mode can't show the password prompt for max clocks.
 
+## Second Screen Companion
+
+The companion from the Android version runs on the Thor's lower screen: **Map**, **Missions**, **Gear** and **Camera**, with touch to drag, tap and pinch the map. It starts with the game and closes with it. Turn it on or off with **Second Screen Companion** in the in-game graphics settings.
+
+The game starts it through ArmadaOS's `armada-run-bottom`, which works in Game Mode and Desktop Mode. Without `armada-run-bottom` (another Linux), it opens full screen on the second display, if there is one. Its messages go to `userdata/log/companion.log`.
+
 ## Options
 
 | Setting | How |
@@ -39,6 +45,7 @@ Add the AppImage to Steam as a non-Steam game and start it from Game Mode. Keep 
 | Turn off max clocks | Launch with `GR2PORT_MAX_CLOCKS=0` |
 | Ask for max clocks again | Launch with `GR2PORT_SETUP_CLOCKS=1` |
 | Remove max clocks | `sudo rm /etc/sudoers.d/gr2port-maxclock /etc/gr2port/gr2port-maxclock` |
+| Turn off the companion | Launch with `GR2PORT_COMPANION=off`, or turn off **Second Screen Companion** in the game |
 | Check FEX without the game | `./GR2port-Thor-aarch64.AppImage --fex-import-smoke` should end with `GR2_FEX_SNPRINTF_OK` |
 
 ## Build

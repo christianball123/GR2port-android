@@ -1127,6 +1127,7 @@ if (ANDROID)
     add_library(gr2port SHARED)
     target_sources(gr2port PRIVATE android/app/game_import.cpp android/app/launcher_graphics.cpp
                                    android/app/renderer_smoke.cpp
+                                   android/app/companion_data.cpp
                                    android/app/companion_jni.cpp
                                    android/app/touch_controls.cpp)
     set(GR2_ANDROID_ADRENOTOOLS_DIR "" CACHE PATH "Optional libadrenotools checkout")
@@ -1385,6 +1386,20 @@ cmrc_add_resource_library(embedded-resources
         src/resources/trophy.wav)
 target_link_libraries(gr2port PRIVATE res::embedded)
 include("${CMAKE_CURRENT_SOURCE_DIR}/src/launcher/launcher.cmake")
+
+# Linux AArch64 (ArmadaOS on the AYN Thor): the Second Screen Companion on the lower screen, a Qt
+# window in a second process that reads the shared companion data over a local socket.
+if (GR2_MOBILE AND NOT ANDROID AND UNIX AND NOT APPLE)
+    target_sources(gr2port PRIVATE
+        android/app/companion_data.cpp
+        android/app/companion_data.h
+        android/linux/companion_protocol.h
+        android/linux/companion_qt.cpp
+        android/linux/companion_qt.h
+        android/linux/companion_server.cpp
+        android/linux/companion_server.h)
+    target_compile_definitions(gr2port PRIVATE GR2_THOR_COMPANION=1)
+endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/src/core/game_check/game_check.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/src/core/language/language.cmake")
 

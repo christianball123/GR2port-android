@@ -51,12 +51,23 @@
 #ifdef GR2_FEX_IMPORT_SMOKE
 int Gr2FexImportSmoke();
 #endif
+#ifdef GR2_THOR_COMPANION
+#include "android/linux/companion_protocol.h"
+#include "android/linux/companion_qt.h"
+#include "android/linux/companion_server.h"
+#endif
 
 int main(int argc, char* argv[]) {
 #ifdef GR2_FEX_IMPORT_SMOKE
     // Linux AArch64: checks the FEX guest backend without a game dump.
     if (argc >= 2 && std::string(argv[1]) == "--fex-import-smoke") {
         return Gr2FexImportSmoke();
+    }
+#endif
+#ifdef GR2_THOR_COMPANION
+    // Linux AArch64: the Second Screen Companion is this executable, started by the game.
+    if (argc >= 2 && std::string(argv[1]) == Gr2Port::CompanionLink::CompanionOption) {
+        return Gr2Port::CompanionUi::Run(argc, argv);
     }
 #endif
     // GR2port: the catcher's watcher outside the game is this executable, started by the game.
@@ -301,6 +312,9 @@ int main(int argc, char* argv[]) {
     emulator->executableName = argv[0];
 #endif
     emulator->waitForDebuggerBeforeRun = waitForDebugger;
+#ifdef GR2_THOR_COMPANION
+    Gr2Port::CompanionServer::Start(argv[0]);
+#endif
     emulator->Run(game->root, gameArgs, overrideRoot, mounts, env_vars, append_log);
 
     return 0;

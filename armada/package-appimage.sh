@@ -64,6 +64,12 @@ install -m 755 "$ARMADA/gr2port-maxclock.sh" "$ARMADA/gr2port-maxclock-setup.sh"
 install -m 755 "$ARMADA/AppRun" "$APPDIR/AppRun"
 mkdir -p "$APPDIR/usr/share/doc/gr2port"
 cp "$SRC/LICENSE" "$APPDIR/usr/share/doc/gr2port/"
+# The Second Screen Companion's font: DejaVu Sans has every symbol its tabs and rows use.
+mkdir -p "$APPDIR/usr/share/gr2port/fonts"
+for font in DejaVuSans.ttf DejaVuSans-Bold.ttf; do
+	install -m 644 "/usr/share/fonts/truetype/dejavu/$font" "$APPDIR/usr/share/gr2port/fonts/"
+done
+cp /usr/share/doc/fonts-dejavu-core/copyright "$APPDIR/usr/share/doc/gr2port/DejaVu-LICENSE" || true
 
 # Nothing x86-64 may slip in.
 if find "$APPDIR" -type f \( -name '*.so*' -o -perm -u+x \) -exec file {} + | grep -q "x86-64"; then

@@ -43,7 +43,7 @@ jobs:
             libxkbcommon-dev libgles2-mesa-dev libfuse2 libasound2-dev libpulse-dev \
             libopenal-dev libudev-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev \
             libxrandr-dev libxfixes-dev uuid-dev qt6-base-dev qt6-wayland qt6-wayland-dev \
-            libvulkan-dev desktop-file-utils
+            libvulkan-dev desktop-file-utils fonts-dejavu-core
           clang-19 --version
 
       - name: Restore ccache
