@@ -38,7 +38,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-19 lld-19 mold ccache ninja-build cmake pkg-config file \
+          sudo apt-get install -y clang-19 clang-tools-19 lld-19 mold ccache ninja-build cmake pkg-config file \
             build-essential python3 curl libx11-dev libxext-dev libwayland-dev libdecor-0-dev \
             libxkbcommon-dev libgles2-mesa-dev libfuse2 libasound2-dev libpulse-dev \
             libopenal-dev libudev-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev \
@@ -47,10 +47,10 @@ jobs:
           clang-19 --version
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: armada-ccache-${{ github.sha }}
+          key: armada-ccache-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: armada-ccache-
 
       - name: Build FEXCore for Linux AArch64
@@ -64,10 +64,18 @@ jobs:
             -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
             -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=mold" -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=mold" \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
             -DGR2_ANDROID_FEX=ON -DGR2_FEX_SOURCE_DIR="$FEX_SOURCE" -DGR2_FEX_BUILD_DIR="$FEX_BUILD"
 
       - name: Build GR2port
         run: cmake --build build --target gr2port --parallel "$(nproc)"
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: armada-ccache-${{ github.sha }}-${{ github.run_attempt }}
 
       - name: FEX guest import smoke test
         run: |
