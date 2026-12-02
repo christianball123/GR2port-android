@@ -120,7 +120,7 @@ final class CompanionPresentation extends Presentation {
     private final Button[] tabs = new Button[TAB_LABELS.length];
     private LinearLayout root, mapPanel, body, liveJournal;
     private ScrollView scroll;
-    private TextView areaStatus, mapRegion, mapContext, mapMission, mapFollow, nativeMapStatus;
+    private TextView areaStatus, mapRegion, mapContext, mapMission, mapObjective, mapFollow, nativeMapStatus;
     private TextView waypointConfirmation, journalStatus, gemsValue;
     private HeaderGauge healthGauge, gravityGauge, specialGauge;
     private int liveGems = -1;
@@ -422,6 +422,9 @@ final class CompanionPresentation extends Presentation {
         mapMission.setMaxLines(2);
         mapMission.setEllipsize(TextUtils.TruncateAt.END);
         context.addView(mapMission);
+        mapObjective = label("", 12, MUTED);
+        mapObjective.setVisibility(View.GONE);
+        context.addView(mapObjective);
         strip.addView(context, weight());
         strip.addView(button("Mission details", () -> showPage(MISSIONS_TAB)), spacedButton());
         mapPanel.addView(strip);
@@ -897,6 +900,10 @@ final class CompanionPresentation extends Presentation {
         mapContext.setVisibility(mapContext.length() == 0 ? View.GONE : View.VISIBLE);
         setText(mapMission, !selected.isEmpty() ? missionLabel(selected) :
                 reported ? "No active mission" : "Waiting for mission data");
+        String objective = journalLive && !current.isEmpty() && current.equals(selected) ?
+                journal.optString("missionObjective").trim() : "";
+        setText(mapObjective, objective);
+        mapObjective.setVisibility(objective.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private void updateJournalStatus() {

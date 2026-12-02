@@ -181,17 +181,21 @@ constexpr float DistrictDefaultZoom = 3.90625f;
 constexpr float DistrictMaxZoom = 6.4f;
 constexpr float MapViewportUnits = 20.0f;
 
-template <typename T>
-bool ReadGuest(VAddr address, T& result) {
+bool ReadGuestBytes(VAddr address, void* result, size_t size) {
     auto* memory = Core::Memory::Instance();
     if (!address || !memory || !memory->IsValidMapping(address)) return false;
     void* end = nullptr;
     u32 protection = 0;
     if (memory->QueryProtection(address, nullptr, &end, &protection) != 0 ||
         !(protection & static_cast<u32>(Core::MemoryProt::CpuRead)) ||
-        reinterpret_cast<VAddr>(end) - address < sizeof(T)) return false;
-    std::memcpy(&result, reinterpret_cast<const void*>(address), sizeof(T));
+        reinterpret_cast<VAddr>(end) - address < size) return false;
+    std::memcpy(result, reinterpret_cast<const void*>(address), size);
     return true;
+}
+
+template <typename T>
+bool ReadGuest(VAddr address, T& result) {
+    return ReadGuestBytes(address, &result, sizeof(T));
 }
 
 template <typename T>
@@ -952,7 +956,40 @@ std::vector<std::string> AvailableMissions(VAddr states, VAddr locks, VAddr fini
     return available;
 }
 
-std::string SampleJournal() {
+std::string SampleMissionObjective(Core::MemoryManager* memory) {
+    // The v1.11 map reads the key stored by HUD:setMainMenuObjectParam and resolves
+    // it against the currently loaded text banks, including mission-specific banks.
+    constexpr VAddr MenuSystem = 0x1eee178;
+    constexpr VAddr TextBanks = 0x1f270a0;
+    constexpr VAddr FindTextRecord = 0x15165c0;
+    constexpr u64 KeyData = 0x58, KeySize = 0x68, KeyCapacity = 0x70;
+    constexpr size_t InlineCapacity = 15;
+    constexpr size_t TextHeaderSize = 0x1c;
+    std::array<char, 129> key{};
+    VAddr banks = 0;
+    {
+        Core::MemoryManager::GuestCopyScope guest_copy(memory);
+        VAddr menu = 0;
+        u64 size = 0, capacity = 0;
+        if (!ReadGlobal(MenuSystem, menu) || !menu ||
+            !ReadGuest(menu + KeySize, size) || !ReadGuest(menu + KeyCapacity, capacity) ||
+            size == 0 || size >= key.size() || size > capacity ||
+            !ReadGlobal(TextBanks, banks) || !banks) return {};
+        VAddr data = menu + KeyData;
+        if ((capacity > InlineCapacity && !ReadGuest(data, data)) ||
+            !ReadGuestBytes(data, key.data(), size + 1) || key[size] != '\0') return {};
+    }
+    using FindText = VAddr PS4_SYSV_ABI (*)(VAddr, const char*);
+    const VAddr record = MenuKit::Call<FindText>(FindTextRecord)(banks, key.data());
+    Core::MemoryManager::GuestCopyScope guest_copy(memory);
+    u16 size = 0;
+    if (!record || !ReadGuest(record + sizeof(u16), size) || size == 0 || size > 1024) return {};
+    std::string objective(size, '\0');
+    if (!ReadGuestBytes(record + TextHeaderSize, objective.data(), objective.size())) return {};
+    return objective;
+}
+
+std::string SampleJournal(std::string objective) {
     using nlohmann::json;
     json result = json::object();
     VAddr database = 0;
@@ -965,6 +1002,7 @@ std::string SampleJournal() {
                             "EventCheckPoint", "MissionReplay", "ChallengeType"}) {
         if (auto value = DatabaseString(event, key)) result[key] = *value;
     }
+    if (!objective.empty()) result["missionObjective"] = std::move(objective);
     for (const char* key : {"CurrentEpisodeNum", "ClearEpisodeNum", "ClearSideNum"}) {
         if (auto value = DatabaseNumber(event, key)) result[key] = *value;
     }
@@ -1093,7 +1131,8 @@ std::string SampleJournal() {
             result["talismans"] = std::move(items);
         }
     }
-    return result.dump();
+    // nativeJournal passes this JSON through JNI's modified UTF-8 API.
+    return result.dump(-1, ' ', true, json::error_handler_t::replace);
 }
 
 // The game's getEnergy/getEnergyMax Lua bindings read these fields from the active player.
@@ -1190,15 +1229,20 @@ void UpdateMetrics(VAddr controls) {
     if (!lock || now - sampled_at < std::chrono::milliseconds(100)) return;
     auto* memory = Core::Memory::Instance();
     if (!memory) return;
-    Core::MemoryManager::GuestCopyScope guest_copy(memory);
-    metrics = SampleMetrics(controls);
-    sampled_at = now;
-    if (!metrics.position_valid || now - map_sampled_at >= std::chrono::milliseconds(750)) {
-        scene_map = SampleMap(metrics);
-        map_sampled_at = now;
+    {
+        Core::MemoryManager::GuestCopyScope guest_copy(memory);
+        metrics = SampleMetrics(controls);
+        sampled_at = now;
+        if (!metrics.position_valid || now - map_sampled_at >= std::chrono::milliseconds(750)) {
+            scene_map = SampleMap(metrics);
+            map_sampled_at = now;
+        }
     }
     if (now - journal_sampled_at >= std::chrono::seconds(1)) {
-        journal = SampleJournal();
+        auto objective = companion_active.load(std::memory_order_relaxed) ?
+                             SampleMissionObjective(memory) : std::string{};
+        Core::MemoryManager::GuestCopyScope guest_copy(memory);
+        journal = SampleJournal(std::move(objective));
         journal_sampled_at = now;
     }
 }
