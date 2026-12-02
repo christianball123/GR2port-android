@@ -971,7 +971,7 @@ void Update(vk::CommandBuffer cmd, u64 frame, u64 completed) {
             // plus 16 bytes past it; the zeroed tail keeps such reads inside the buffer.
             constexpr u32 ElementTail = 272;
             u32 vertex_region = data_end + ElementTail;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
             const u32 position_offset = source.position & 0xff;
             const u32 shadow_stride = (source.position >> 8) == FormatRgba16Float ? 8 : 12;
             const u64 shadow_offset = (u64{vertex_region} + 15) & ~15ull;
@@ -1023,7 +1023,7 @@ void Update(vk::CommandBuffer cmd, u64 frame, u64 completed) {
                 std::memcpy(staging.buffer.mapped + map_offset,
                             reinterpret_cast<const void*>(source.particle_map), source.map_bytes);
             }
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
             if (pack_shadow) {
                 const auto* position = reinterpret_cast<const u8*>(source.vertices) + position_offset;
                 auto* packed = staging.buffer.mapped + shadow_offset;
@@ -1075,7 +1075,7 @@ void Update(vk::CommandBuffer cmd, u64 frame, u64 completed) {
                                g_device->dispatch);
             }
             mesh.vertices = vertices.address;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
             mesh.shadow_vertices = pack_shadow ? vertices.address + shadow_offset : 0;
             mesh.shadow_stride = pack_shadow ? shadow_stride : 0;
 #endif

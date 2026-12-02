@@ -54,7 +54,7 @@ bool Active();
 /// Any thread: the scene's size for a picture of output.
 vk::Extent2D RenderExtent(vk::Extent2D output);
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 // Capture and rendering each select the extent for their current frame.
 void SetLowerResolution(bool lower);
 #endif

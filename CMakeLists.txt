@@ -1150,6 +1150,15 @@ else()
         target_compile_definitions(gr2port PRIVATE XBYAK64)
     endif()
 endif()
+# The handheld renderer features (mobile presets, adaptive resolution, Snapdragon GSR 2, frame
+# generation, the companion's game data): Android, and Linux AArch64 with FEX (ArmadaOS on the
+# AYN Thor).
+if (ANDROID OR (GR2_ANDROID_FEX AND ARCHITECTURE STREQUAL "arm64"))
+    set(GR2_MOBILE ON)
+    target_compile_definitions(gr2port PRIVATE GR2_MOBILE=1)
+else()
+    set(GR2_MOBILE OFF)
+endif()
 if (GR2_ANDROID_FEX)
     if (ENABLE_RECOMPILED_MODE)
         message(FATAL_ERROR "Select either GR2_ANDROID_FEX or ENABLE_RECOMPILED_MODE")

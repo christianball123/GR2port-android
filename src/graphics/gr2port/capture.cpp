@@ -35,7 +35,7 @@
 #include "graphics/gr2port/ui_capture.h"
 #include "graphics/gr2port/upscaler.h"
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 #include "graphics/gr2port/renderer.h"
 #endif
 
@@ -2392,7 +2392,7 @@ public:
         caster.vertices = vertices;
         caster.stride = mesh->stride;
         caster.position = mesh->position;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         if (boxed && !alpha_tested && mesh->shadow_vertices != 0) {
             caster.vertices = mesh->shadow_vertices;
             caster.stride = mesh->shadow_stride;
@@ -4095,7 +4095,7 @@ void OnFrame(VAddr frame_graph, VAddr view) {
         g_skipped_frame = true;
         return;
     }
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     const bool lower_resolution = Renderer::LowerResolutionRequested();
     Upscaler::SetLowerResolution(lower_resolution);
 #endif
@@ -4276,7 +4276,7 @@ void OnFrame(VAddr frame_graph, VAddr view) {
     writer.CopyCommands();
     writer.EndPart(Scene::CapturePart::Characters);
     Scene::Header header = writer.Header();
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     header.lower_resolution = lower_resolution;
 #endif
     header.frame = frame;

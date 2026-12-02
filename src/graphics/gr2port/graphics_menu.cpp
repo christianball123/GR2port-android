@@ -32,10 +32,21 @@
 #include "graphics/gr2port/ui_capture.h"
 #include "graphics/gr2port/window.h"
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 #include <nlohmann/json.hpp>
 
+#ifdef __ANDROID__
 #include "android/app/restart.h"
+#else
+#include "common/path_util.h"
+
+namespace Gr2Port::Android {
+// Linux AArch64: the game starts again in this process, as the launcher's own restart does.
+inline bool RequestRestart() {
+    return Common::FS::RestartExecutable();
+}
+} // namespace Gr2Port::Android
+#endif
 #endif
 
 namespace Gr2Port::GraphicsMenu {
@@ -248,7 +259,7 @@ constexpr std::string_view BlankPrefix = "gr2port_gfx_blank_";
 constexpr char Title[] = "Graphics Settings";
 constexpr char Notice[] = "Some changes take effect the next time the game starts.";
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 // FUN_01246020 constructs the native dialog's skinned buttons from their text keys.
 constexpr Hooks::Entry MakeDialogButton{0x1246020, 6, Hooks::FramePrologue};
 constexpr VAddr MeasureText = 0x150cbd0;
@@ -331,7 +342,7 @@ void ApplyPreset(Values& values, const Settings::Preset& preset) {
     graphics.field_of_view = values.graphics.field_of_view;
     graphics.screen_shake = values.graphics.screen_shake;
     graphics.shadow_distance = preset.shadow_distance.value_or(values.graphics.shadow_distance);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     graphics.upscaler = preset.upscaler.value_or(values.graphics.upscaler);
     graphics.frame_generation = preset.frame_generation.value_or(values.graphics.frame_generation);
 #else
@@ -357,7 +368,7 @@ void ApplyPreset(Values& values, const Settings::Preset& preset) {
     values.game.frame_rate = preset.frame_rate.value_or(values.game.frame_rate);
 }
 
-#ifndef __ANDROID__
+#ifndef GR2_MOBILE
 constexpr u32 NvidiaVendor = 0x10de;
 
 struct UpscalerChoice {
@@ -583,7 +594,7 @@ const auto Table = std::to_array<Setting>({
      [](Values& values, int choice) {
          values.graphics.far_environment_detail = Settings::FarDetailLevels[choice];
      }},
-#ifndef __ANDROID__
+#ifndef GR2_MOBILE
     {"Upscaler",
      [](const Values&) {
          Names names;
@@ -672,7 +683,7 @@ const auto Table = std::to_array<Setting>({
      [](Values& values, int choice) {
          values.game.render_size = std::string(GamePatches::RenderSizes[choice].name);
      }},
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     {"FPS Counter", &SwitchNames,
      [](const Values& values) { return values.display.fps_counter ? 0 : 1; },
      [](Values& values, int choice) { values.display.fps_counter = choice == 0; }},
@@ -1238,7 +1249,7 @@ void CopyPage(const Values& values, [[maybe_unused]] const Settings::Display& op
     stored.game.render_size = values.game.render_size;
     stored.game.frame_rate = values.game.frame_rate;
     stored.display.vsync = values.display.vsync;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (values.display.second_screen_companion != opened.second_screen_companion) {
         stored.display.second_screen_companion = values.display.second_screen_companion;
     }
@@ -1287,7 +1298,7 @@ bool NeedsNotice() {
     });
 }
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 void PS4_SYSV_ABI OnMakeDialogButton(float limit, float width, u64 button, u64 request,
                                     const char* asset, const char* key, const char* selected,
                                     const char* plain_slot, const char* selected_slot) {
@@ -1314,7 +1325,7 @@ bool SaveAndNotify([[maybe_unused]] bool in_game) {
         }
         return false;
     }
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     g_can_restart = false;
     if (!SavePage(g_values, g_opened.display, g_saves.fetch_add(1) + 1)) {
         OpenDialog(SaveErrorKey, 0, -1);
@@ -1345,7 +1356,7 @@ bool RestartNoticeAnswered() {
     if (answer < 0) {
         return false;
     }
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (g_can_restart && answer == 0 && !Android::RequestRestart()) {
         LOG_ERROR(Render_Vulkan, "GR2port: could not request an Android restart");
     }
@@ -1676,7 +1687,7 @@ bool Replace(VAddr module_base, const Hooks::Entry& entry, Xbyak::CodeGenerator&
 
 } // namespace
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 std::string LauncherSettings(const std::filesystem::path& config, std::string_view edits,
                              bool save) {
     using nlohmann::json;
@@ -1755,7 +1766,7 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         return false;
     }
     CameraMenu::Install(module_base, c, capacity);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (!Replace(module_base, MakeDialogButton, c, capacity, &OnMakeDialogButton,
                  g_make_dialog_button)) {
         LOG_WARNING(Render_Vulkan, "GR2port: the restart notice could not add its buttons");
@@ -1884,7 +1895,7 @@ u64 FindText(u64 texts, const char* key, FindTextFunction find) {
     } else if (name == NoticeKey) {
         model = "ui_menu_yesno_system_1";
         english = Notice;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     } else if (name == PauseNoticeKey) {
         model = "ui_menu_yesno_system_1";
         english = "Some changes require a restart. Unsaved progress will be lost.";

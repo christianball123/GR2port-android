@@ -21,7 +21,7 @@
 #include "graphics/gr2port/loading_tip.h"
 #include "graphics/gr2port/menu_kit.h"
 #include "graphics/gr2port/photo_ui.h"
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 #include "graphics/gr2port/player_control.h"
 #endif
 
@@ -123,7 +123,7 @@ constexpr size_t TitleAnchorRow = 2;
 // number, and reads its rows by the number only on input.
 constexpr s32 TitleOwnRow = 4;
 constexpr s32 TitleSettingsRow = 5;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 constexpr bool AddTitleSettings = true;
 #else
 constexpr bool AddTitleSettings = false;
@@ -504,7 +504,7 @@ void PS4_SYSV_ABI OnDrawIcon(u64 icon, const float* matrix, u64 context) {
 }
 
 void PS4_SYSV_ABI OnDrawClip(u64 handle, u64 context) {
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (PlayerControl::DrawCompanionMapClip(handle, context, g_draw_clip)) return;
 #endif
     if (AddTitleSettings && g_title_draw_menu != 0 &&

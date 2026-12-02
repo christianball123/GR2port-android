@@ -10,7 +10,7 @@
 #include "graphics/gr2port/upscaler.h"
 #include "graphics/gr2port/velocity.h"
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 #include "graphics/gr2port/settings.h"
 #endif
 
@@ -79,7 +79,7 @@ bool Start(const Device& device, Memory& memory) {
     g_set = sets[0];
     const std::array set_layouts{g_layout};
     g_upscaler_motion = Upscaler::Active();
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     const auto settings = Settings::Get();
     g_upscaler_motion = g_upscaler_motion ||
                         (settings.graphics.frame_generation && settings.game.frame_rate == 30 &&
@@ -189,7 +189,7 @@ void Record(vk::CommandBuffer cmd, bool drawn, u64 packet_address) {
     cmd.dispatch((g_image.extent.width + GroupPixels - 1) / GroupPixels,
                  (g_image.extent.height + GroupPixels - 1) / GroupPixels, 1, dl);
     for (const vk::Image image : {g_image.image, g_motion.image}) {
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         constexpr auto Readers = Compute | vk::PipelineStageFlagBits2::eFragmentShader;
 #else
         constexpr auto Readers = Compute;

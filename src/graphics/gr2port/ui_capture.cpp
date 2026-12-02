@@ -572,7 +572,7 @@ void Writer::Draw(const UiItems::Draw& item) {
     }
     const auto [scale_x, offset_x, scale_y, offset_y] = item.viewport;
     u32 target = item.target != 0 ? ObjectTarget(item.target) : Scene::MaxUiTargets;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (item.companion_map) {
         // The companion has its own picture. Its map decorations also enter the game's
         // shared HUD glow layer, which is composited over the main display.

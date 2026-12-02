@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 #include <atomic>
 #endif
 #include <cmath>
@@ -19,7 +19,7 @@ namespace {
 
 std::mutex g_mutex;
 Values g_values;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 std::atomic<bool> g_show_counter{false};
 #endif
 
@@ -74,7 +74,7 @@ void Draw(float presented_fps) {
     OutlinedText(line);
 }
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 void SetCounter(bool enabled) {
     g_show_counter.store(enabled, std::memory_order_relaxed);
 }

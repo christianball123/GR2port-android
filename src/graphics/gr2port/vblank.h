@@ -17,7 +17,7 @@ namespace Gr2Port::Vblank {
 /// Main thread: the refresh rate of the monitor the window is on, in Hz, or 0 when unknown.
 void SetRefreshRate(double rate);
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 void SetAndroidRefreshRate(double rate);
 double RefreshRate();
 #endif

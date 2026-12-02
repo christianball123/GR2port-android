@@ -5,7 +5,7 @@
 
 #include <array>
 #include <functional>
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 #include <filesystem>
 #endif
 #include <map>
@@ -14,7 +14,7 @@
 #include <string_view>
 
 #include "common/types.h"
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 #include "core/game_check/game_patches.h"
 #endif
 
@@ -34,7 +34,7 @@ struct Point {
 };
 
 struct Display {
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     bool second_screen_companion{true};
     bool fps_counter{false};
 #endif
@@ -113,7 +113,7 @@ enum class Upscaler : u32 {
     Fsr4,
     Dlss,
     Xess,
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     Gsr2,
 #endif
 };
@@ -214,7 +214,7 @@ struct Graphics {
     /// The upscaler and its quality. Desktop presets leave them.
     Upscaler upscaler{Upscaler::Off};
     UpscaleQuality upscale_quality{UpscaleQuality::Quality};
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     bool frame_generation{false};
 #endif
     /// How strongly the upscaled picture is sharpened, in percent, an UpscaleSharpeningLevels
@@ -293,13 +293,13 @@ struct Preset {
     std::optional<u32> shadow_distance;
     std::optional<u32> frame_rate;
     std::optional<u32> upscale_sharpening;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     std::optional<Upscaler> upscaler;
     std::optional<bool> frame_generation;
 #endif
 };
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 constexpr Preset MobilePreset(std::string_view key, std::string_view name, std::string_view size,
                               u32 near_detail, u32 shadow_distance = 50) {
     return {
@@ -333,7 +333,7 @@ constexpr Preset MobilePreset(std::string_view key, std::string_view name, std::
 
 /// From the cheapest to the finest for the current platform.
 inline constexpr std::array Presets{
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     MobilePreset("mobile_performance", "Mobile Performance", GamePatches::Fixed480p, 25),
     MobilePreset("mobile_balanced", "Mobile Balanced (Default)", GamePatches::AdaptiveRenderSize, 50),
     MobilePreset("mobile_quality", "Mobile Quality", GamePatches::Adaptive1080p, 75, 75),
@@ -461,7 +461,7 @@ bool Update(const std::function<void(Values&)>& change);
 /// The settings in use, with the keys config.json holds them under, on one line.
 std::string Describe();
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 // The launcher provides the config path before SDL has an Activity. Return true from edit to save.
 bool EditFile(const std::filesystem::path& path, const std::function<bool(Values&)>& edit);
 #endif

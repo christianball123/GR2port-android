@@ -84,7 +84,7 @@
 #include "graphics/gr2port/window.h"
 #include "graphics/gr2port/world.h"
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 #include "android/frame_generation.h"
 #include "graphics/gr2port/vblank.h"
 #endif
@@ -124,7 +124,7 @@ constexpr u32 MeterInterval = SurfacesInterval + 6;
 constexpr u32 BloomInterval = SurfacesInterval + 7;
 constexpr u32 PictureInterval = SurfacesInterval + 8;
 constexpr u32 ReportFrames = 600;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 constexpr u32 QuickReportFrames = 120;
 std::atomic<bool> g_lower_resolution{false};
 #endif
@@ -155,7 +155,7 @@ struct Slot {
     // The scene ring slot the frame reads.
     u32 scene = SceneRing::Slots;
     bool timed = false;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     bool resolution_sample = false;
     bool lower_resolution = false;
     vk::Semaphore generated_acquired;
@@ -175,7 +175,7 @@ struct Published {
     double wait_ms = 0.0;
     double gpu_ms = 0.0;
     u64 capture_ns = 0;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     u32 failed_presents = 0;
     u32 generated_presents = 0;
 #endif
@@ -188,7 +188,7 @@ struct Stats {
     u32 frames = 0;
     u32 timed = 0;
     u32 failed_presents = 0;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     u32 generated_presents = 0;
     u32 generated_unavailable = 0;
     u32 generated_failed = 0;
@@ -326,7 +326,7 @@ private:
     // Whether a setting needs the scene's images made again at their size.
     bool scene_stale = false;
     vk::Extent2D render_extent;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     bool adaptive_resolution = false;
     bool scene_lower_resolution = false;
     u32 resolution_samples = 0;
@@ -388,7 +388,7 @@ private:
 std::atomic<bool> g_settings_changed{false};
 
 bool Thread::Init() {
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     FrameStats::SetCounter(started.display.fps_counter);
 #endif
     SDL_Window* const window = Window::Show();
@@ -411,7 +411,7 @@ bool Thread::Init() {
         slot.done =
             d.device.createFence({.flags = vk::FenceCreateFlagBits::eSignaled}, nullptr, dl).value;
         slot.acquired = d.device.createSemaphore({}, nullptr, dl).value;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         if (graphics.frame_generation && started.game.frame_rate == 30 && !started.display.hdr) {
             slot.generated_acquired = d.device.createSemaphore({}, nullptr, dl).value;
         }
@@ -424,7 +424,7 @@ bool Thread::Init() {
         };
         timestamps = d.device.createQueryPool(info, nullptr, dl).value;
     }
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     adaptive_resolution = timestamps && GamePatches::IsAdaptiveRenderSize(started.game.render_size);
 #endif
     if (graphics.pass_times || Catcher::On) {
@@ -612,7 +612,7 @@ bool Thread::Recreate() {
     // The splash's swapchain stays SDR; the game's takes HDR10 where the settings ask for it.
     const Settings::Display display = Settings::Get().display;
     swapchain->SetHdr(display.hdr);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     const double refresh_rate = Vblank::RefreshRate();
     generation_refresh_supported = Android::FrameGeneration::SupportsRefreshRate(refresh_rate);
     const bool generation_requested = graphics.frame_generation && started.game.frame_rate == 30 &&
@@ -624,7 +624,7 @@ bool Thread::Recreate() {
     swapchain->SetFrameGeneration(generation_requested);
 #endif
     needs_swapchain = !swapchain->Create(size.width, size.height);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (needs_swapchain && generation_requested) {
         swapchain->SetFrameGeneration(false);
         needs_swapchain = !swapchain->Create(size.width, size.height);
@@ -637,7 +637,7 @@ bool Thread::Recreate() {
                    : 0.0f;
     needs_swapchain = needs_swapchain || !Ui::Resize(swapchain->Format(), white) ||
                       !ImGuiRelay::Resize(swapchain->Format(), white);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     generation_ready = !needs_swapchain && swapchain->FrameGenerationReady() &&
                        frame_generation.Configure(d, *memory, swapchain->Format(), FramesInFlight);
     generation_headroom = false;
@@ -663,7 +663,7 @@ void Thread::TakeSettings() {
         Catcher::Note("settings change while the game runs", 0);
     }
     const Settings::Values live = Live(started, Settings::Get());
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     FrameStats::SetCounter(live.display.fps_counter);
 #endif
     if (d.device.waitIdle(d.dispatch) != vk::Result::eSuccess) {
@@ -704,13 +704,13 @@ void Thread::TakeSettings() {
 
 // Makes the scene's images for a picture of output. When one is not made, the scene has none.
 bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     const auto resize_started = std::chrono::steady_clock::now();
 #endif
     if (d.device.waitIdle(d.dispatch) != vk::Result::eSuccess) {
         return false;
     }
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     const bool switching = output == scene_extent && lower_resolution != scene_lower_resolution;
     Upscaler::SetLowerResolution(lower_resolution);
 #else
@@ -752,7 +752,7 @@ bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
     Effects::Resize(depth.view, Glass::BehindView());
     scene_extent = output;
     render_extent = extent;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     scene_lower_resolution = lower_resolution;
     if (generation_ready) {
         frame_generation.Resize(output);
@@ -788,7 +788,7 @@ bool Thread::SizeScene(const Scene::Header& header, const u8* packet) {
     }
     bool current = extent == scene_extent && !scene_stale;
     bool lower_resolution = false;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     lower_resolution = header.ui.only != 0 ? scene_lower_resolution : header.lower_resolution != 0;
     if (lower_resolution && !adaptive_resolution) {
         return false;
@@ -798,7 +798,7 @@ bool Thread::SizeScene(const Scene::Header& header, const u8* packet) {
     if (current || ResizeScene(extent, lower_resolution)) {
         return true;
     }
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (adaptive_resolution) {
         adaptive_resolution = false;
         g_lower_resolution.store(false, std::memory_order_relaxed);
@@ -864,7 +864,7 @@ void Thread::ReadTimes(u32 slot_index) {
         vk::QueryResultFlagBits::e64, d.dispatch);
     if (result == vk::Result::eSuccess && std::ranges::is_sorted(ticks)) {
         const double ms = d.timestamp_period * 1e-6;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         const double gpu_ms = static_cast<double>(ticks.back() - ticks.front()) * ms;
         if (generation_ready && slot.resolution_sample) {
             const bool change = generation_headroom ? gpu_ms > 32.5 : gpu_ms < 29.5;
@@ -1260,7 +1260,7 @@ void Thread::RecordWorld(vk::CommandBuffer cmd, u32 slot_index, const Scene::Hea
     PassTimes::Mark(cmd, PassTimes::Pass::Occlusion);
     bool needs_motion = graphics.antialiasing || graphics.motion_blur != Settings::Quality::Off ||
                         Upscaler::Active();
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     needs_motion = needs_motion || (generation_ready && generation_headroom);
 #endif
     if (needs_motion) {
@@ -1551,7 +1551,7 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
     LogScene(header, packet);
     const u64 offset = u64{packet.slot} * SceneRing::SlotBytes();
     Ui::Prepare(cmd, header, packet.data, frame);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     slot.generated_image.reset();
     const Image* picture_for_generation = nullptr;
 #endif
@@ -1578,7 +1578,7 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
         if (world.width != 0) {
             Look::RecordComposite(cmd, packet.address, world, Ui::WorldGain() ? hdr_peak : 0.0f);
             Ui::EndWorld(cmd);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
             if (generation_ready) {
                 if (!generation_headroom) {
                     ++stats.generation_budget_skips;
@@ -1614,7 +1614,7 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
                                 Timestamps * slot_index + t, dl);
         }
     }
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (!picture_for_generation) {
         frame_generation.Reset();
     }
@@ -1650,7 +1650,7 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
                       Upscaler::Active() ? 0 : graphics.upscale_sharpening);
     ImGuiRelay::Record(cmd, swapchain->Extent());
     cmd.endRendering(dl);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (slot.generated_image) {
         const u32 generated = *slot.generated_image;
         frame_generation.Record(cmd, slot_index, *picture_for_generation,
@@ -1756,7 +1756,7 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
         cmd.writeTimestamp2(vk::PipelineStageFlagBits2::eBottomOfPipe, timestamps,
                             Timestamps * slot_index + Timestamps - 1, dl);
         slot.timed = true;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         slot.resolution_sample = header.ui.only == 0 && header.draws != 0;
         slot.lower_resolution = header.lower_resolution != 0;
 #endif
@@ -1793,7 +1793,7 @@ void Thread::Frame(const SceneRing::Packet& packet) {
         (size.width != swapchain_size.width || size.height != swapchain_size.height)) {
         needs_swapchain = true;
     }
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (graphics.frame_generation && started.game.frame_rate == 30 && !started.display.hdr &&
         generation_refresh_supported !=
             Android::FrameGeneration::SupportsRefreshRate(Vblank::RefreshRate())) {
@@ -1830,7 +1830,7 @@ void Thread::Frame(const SceneRing::Packet& packet) {
     PassTimes::Collect(slot_index);
     Photo::Collect(slot_index);
     Screenshot::Collect(slot_index);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (const auto map_slot = Screenshot::PendingMapPreviewSlot();
         map_slot && d.device.getFenceStatus(slots[*map_slot].done, dl) == vk::Result::eSuccess) {
         Screenshot::Collect(*map_slot);
@@ -1874,7 +1874,7 @@ void Thread::Frame(const SceneRing::Packet& packet) {
         {},
     }};
     u32 image_count = 1;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (slot.generated_image) {
         waits[1] = {.semaphore = slot.generated_acquired,
                     .stageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput};
@@ -1925,7 +1925,7 @@ void Thread::Frame(const SceneRing::Packet& packet) {
     }
     last_present = presenting;
     stats.frames++;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (slot.generated_image) {
         if (swapchain->Present(*slot.generated_image)) {
             ++stats.generated_presents;
@@ -1946,7 +1946,7 @@ void Thread::Report() {
     Particles::ReportDrawProfile();
     const auto now = std::chrono::steady_clock::now();
     const double report_seconds = std::chrono::duration<double>(now - stats.start).count();
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (generation_ready) {
         LOG_INFO(Render_Vulkan,
                  "GR2port frame generation: {} generated presents ({:.1f}/s), {} without a spare image, {} failed, GPU headroom {}",
@@ -2191,7 +2191,7 @@ void Thread::PublishStats() {
         FrameStats::Publish({
             .drawing = true,
             .game_fps = static_cast<double>(game_frames - published.game_frames) / seconds,
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
             .presented_fps = (frames - (stats.failed_presents - published.failed_presents)) / seconds,
             .generated_fps = (stats.generated_presents - published.generated_presents) / seconds,
             .frame_generation_requested = graphics.frame_generation,
@@ -2211,7 +2211,7 @@ void Thread::PublishStats() {
         .wait_ms = stats.wait_ms,
         .gpu_ms = stats.gpu_ms[0],
         .capture_ns = capture_ns,
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         .failed_presents = stats.failed_presents,
         .generated_presents = stats.generated_presents,
 #endif
@@ -2229,7 +2229,7 @@ void Thread::Run() {
         return;
     }
     u32 report_frames = ReportFrames;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     std::error_code marker_error;
     const auto marker = Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "quick-benchmark";
     if (std::filesystem::remove(marker, marker_error)) {
@@ -2298,7 +2298,7 @@ Settings::Values Live(const Settings::Values& started, const Settings::Values& w
     to.hud_health_bar = from.hud_health_bar;
     to.hud_crosshair = from.hud_crosshair;
     live.display.vsync = wanted.display.vsync;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     live.display.second_screen_companion = wanted.display.second_screen_companion;
     live.display.fps_counter = wanted.display.fps_counter;
 #endif
@@ -2314,7 +2314,7 @@ void SettingsChanged() {
     g_settings_changed.store(true, std::memory_order_release);
 }
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 bool LowerResolutionRequested() {
     return g_lower_resolution.load(std::memory_order_relaxed);
 }

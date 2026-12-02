@@ -102,8 +102,10 @@ vk::PresentModeKHR PickMode(const std::vector<vk::PresentModeKHR>& modes, Settin
 
 bool Swapchain::Create(u32 width, u32 height) {
     const auto& dl = d.dispatch;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     frame_generation_ready = false;
+#endif
+#ifdef __ANDROID__
     if (surface_lost) {
         if (d.surface) {
             if (d.device.waitIdle(dl) != vk::Result::eSuccess) {
@@ -129,7 +131,7 @@ bool Swapchain::Create(u32 width, u32 height) {
     const auto [modes_result, modes] = d.gpu.getSurfacePresentModesKHR(d.surface, dl);
     if (caps_result != vk::Result::eSuccess || formats_result != vk::Result::eSuccess ||
         modes_result != vk::Result::eSuccess || formats.empty()) {
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         surface_lost = true;
 #endif
         LOG_ERROR(Render_Vulkan, "GR2port: no surface properties: {}, {}, {}",
@@ -156,7 +158,7 @@ bool Swapchain::Create(u32 width, u32 height) {
         image_count = std::max(caps.minImageCount, 3u);
     }
     vk::PresentModeKHR present_mode = PickMode(modes, vsync);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (frame_generation_wanted && surface_format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear &&
         (caps.maxImageCount == 0 || caps.maxImageCount > caps.minImageCount)) {
         present_mode = vk::PresentModeKHR::eFifo;
@@ -167,7 +169,7 @@ bool Swapchain::Create(u32 width, u32 height) {
         image_count = std::min(image_count, caps.maxImageCount);
     }
     auto transform = caps.currentTransform;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     // The renderer draws in the SDL window's orientation. Let Android rotate the surface.
     if (caps.supportedTransforms & vk::SurfaceTransformFlagBitsKHR::eIdentity) {
         transform = vk::SurfaceTransformFlagBitsKHR::eIdentity;
@@ -196,7 +198,7 @@ bool Swapchain::Create(u32 width, u32 height) {
     }
     swapchain = nullptr;
     if (result != vk::Result::eSuccess) {
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         surface_lost = result == vk::Result::eErrorSurfaceLostKHR ||
                        result == vk::Result::eErrorNativeWindowInUseKHR;
 #endif
@@ -220,7 +222,7 @@ bool Swapchain::Create(u32 width, u32 height) {
         d.device.setHdrMetadataEXT(swapchain, metadata, dl);
     }
     images = d.device.getSwapchainImagesKHR(swapchain, dl).value;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     frame_generation_ready = frame_generation_wanted && !hdr &&
                              surface_format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear &&
                              present_mode == vk::PresentModeKHR::eFifo &&
@@ -260,7 +262,7 @@ bool Swapchain::Acquire(vk::Semaphore acquired, u32& index) {
     return result == vk::Result::eSuccess || result == vk::Result::eSuboptimalKHR;
 }
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 bool Swapchain::TryAcquire(vk::Semaphore acquired, u32& index, bool& needs_recreate) {
     const vk::Result result = Acquire(acquired, index, 0);
     if (result == vk::Result::eSuccess || result == vk::Result::eSuboptimalKHR) {
@@ -280,7 +282,7 @@ vk::Result Swapchain::Acquire(vk::Semaphore acquired, u32& index, u64 timeout) {
     const auto [result, image] =
         d.device.acquireNextImageKHR(swapchain, timeout, acquired, nullptr, d.dispatch);
     DeviceLost::Check(d, result, "the swapchain's next image");
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (result == vk::Result::eErrorSurfaceLostKHR) {
         surface_lost = true;
     }
@@ -301,7 +303,7 @@ bool Swapchain::Present(u32 index) {
     };
     const vk::Result result = d.queue.presentKHR(info, d.dispatch);
     DeviceLost::Check(d, result, "the present");
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (result == vk::Result::eErrorSurfaceLostKHR) {
         surface_lost = true;
     }

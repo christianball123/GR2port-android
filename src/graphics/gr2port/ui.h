@@ -51,7 +51,7 @@ bool WorldGain();
 /// A target's size, 0 by 0 when the renderer has no image for it.
 vk::Extent2D TargetExtent(u32 target);
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 const Image* TargetImage(const Scene::Header& header, u32 target);
 vk::Rect2D PresentArea(vk::Extent2D source, vk::Extent2D extent);
 #endif

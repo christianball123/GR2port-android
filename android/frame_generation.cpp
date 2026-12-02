@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <exception>
 
+#ifdef __ANDROID__
 #include <jni.h>
+#endif
 
 #include "common/logging/log.h"
 #include "graphics/gr2port/imgui_relay.h"
@@ -213,6 +215,7 @@ void FrameGeneration::Record(vk::CommandBuffer cmd, u32 slot, const Image& pictu
 
 } // namespace Gr2Port::Android
 
+#ifdef __ANDROID__
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_gr2port_android_GameActivity_nativeWantsFrameGeneration(JNIEnv*, jclass) {
     try {
@@ -230,3 +233,4 @@ Java_org_gr2port_android_GameActivity_nativeSetFrameGenerationRefreshRate(JNIEnv
                                                                        jfloat rate) {
     Gr2Port::Vblank::SetAndroidRefreshRate(rate);
 }
+#endif

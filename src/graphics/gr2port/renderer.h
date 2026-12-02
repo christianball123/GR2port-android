@@ -23,7 +23,7 @@ Settings::Values Live(const Settings::Values& started, const Settings::Values& w
 /// frame.
 void SettingsChanged();
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 bool LowerResolutionRequested();
 #endif
 

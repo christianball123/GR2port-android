@@ -4,7 +4,7 @@
 #pragma once
 
 #include <cstddef>
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -54,7 +54,7 @@ void EndTitle();
 /// Renderer: the vendor of its GPU, which decides whether the page offers DLSS.
 void SetGpuVendor(u32 vendor);
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 std::string LauncherSettings(const std::filesystem::path& config, std::string_view edits,
                              bool save);
 #endif

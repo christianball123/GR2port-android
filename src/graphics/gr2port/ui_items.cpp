@@ -9,7 +9,7 @@
 #include "common/logging/log.h"
 #include "core/recompiled/recompiled.h"
 #include "graphics/gr2port/hooks.h"
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 #include "graphics/gr2port/player_control.h"
 #endif
 #include "graphics/gr2port/ui_items.h"
@@ -62,7 +62,7 @@ u32 g_arena_used = 0;
 bool g_started = false;
 VAddr g_target = 0;
 bool g_kept = false;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 bool g_companion_map = false;
 u32 g_companion_map_pools = 0;
 #endif
@@ -140,7 +140,7 @@ void PS4_SYSV_ABI OnResolve(u32, const Hooks::Registers* registers, u64) {
 
 void Add(Draw draw) {
     draw.kept = g_kept;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     draw.companion_map = g_companion_map;
 #endif
     draw.item = g_vtable;
@@ -218,7 +218,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
 void RunItem(VAddr item, bool kept) {
     const u32 pool = PoolOf(item);
     Begin(pool);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     g_companion_map = PlayerControl::IsCompanionMapItem(pool, item);
     if (g_companion_map) g_companion_map_pools |= 1u << pool;
 #endif
@@ -240,7 +240,7 @@ void RunItem(VAddr item, bool kept) {
     if (known && kind->after != nullptr) {
         kind->after(item);
     }
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     g_companion_map = false;
 #endif
     Settle(first);
@@ -253,7 +253,7 @@ std::span<const Draw> Draws() {
 }
 
 void Clear() {
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     for (u32 pool = 0; g_companion_map_pools != 0; pool++, g_companion_map_pools >>= 1) {
         if (g_companion_map_pools & 1u) PlayerControl::ForgetCompanionMapItems(pool);
     }

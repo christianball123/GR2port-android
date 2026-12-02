@@ -65,7 +65,7 @@ struct RenderSize {
     u32 columns;
 };
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 inline constexpr std::string_view AdaptiveRenderSize = "Adaptive 720p";
 inline constexpr std::string_view Adaptive1080p = "Adaptive 1080p";
 inline constexpr std::string_view Fixed480p = "720p (480p internal)";
@@ -79,7 +79,7 @@ inline constexpr std::array RenderSizes{
     RenderSize{"544p", 544, 968},    RenderSize{"720p", 720, 1280},   RenderSize{"900p", 900, 1600},
     RenderSize{"1080p", 1080, 1920}, RenderSize{"1440p", 1440, 2560}, RenderSize{"4K", 2160, 3840},
     RenderSize{"5K", 2880, 5120},    RenderSize{"8K", 4320, 7680},
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     RenderSize{AdaptiveRenderSize, 720, 1280},
     RenderSize{Fixed480p, 720, 1280},
     RenderSize{Adaptive1080p, 1080, 1920},

@@ -70,7 +70,7 @@ u32 g_slot = NoSlot;
 vk::Extent2D g_extent;
 u64 g_taken = 0;
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 std::atomic<u64> g_preview_sequence{0};
 std::atomic<u64> g_preview_requested{0};
 std::atomic<u64> g_map_requested{0};
@@ -148,7 +148,7 @@ void Request() {
     g_shutter.store(g_shutter_ready.load(std::memory_order_relaxed), std::memory_order_relaxed);
 }
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 u64 RequestPreview() {
     const u64 id = ++g_preview_sequence;
     g_preview_requested.store(id);
@@ -198,7 +198,7 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     }
     u32 target = header.ui.picture;
     const Image* scaled = nullptr;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     bool save = false;
     u64 preview = 0;
     bool map = false;
@@ -223,7 +223,7 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     }
 #endif
     vk::Extent2D extent = Ui::TargetExtent(target);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     constexpr u32 MapPreviewWidth = 1280;
     if (map && extent.width > MapPreviewWidth) {
         const vk::Extent2D reduced{MapPreviewWidth, extent.height * MapPreviewWidth / extent.width};
@@ -255,7 +255,7 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     Ui::CopyTarget(cmd, target, g_buffer.buffer, scaled);
     g_slot = slot;
     g_extent = extent;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     g_save_inflight = save;
     g_preview_inflight = preview;
     g_map_inflight = map;
@@ -268,7 +268,7 @@ void Collect(u32 slot) {
     }
     g_slot = NoSlot;
     auto* end = g_buffer.mapped + u64{g_extent.width} * g_extent.height * PixelBytes;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     g_map_inflight = false;
     if (g_preview_inflight != 0) {
         Preview frame{g_extent.width, g_extent.height, std::vector<u8>(g_buffer.mapped, end)};

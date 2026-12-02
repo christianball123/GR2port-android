@@ -23,7 +23,7 @@ constexpr double Tolerance = 0.01;
 constexpr double Lead = 0.01;
 
 std::atomic<double> g_refresh_rate{0.0};
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 std::atomic<double> g_android_refresh_rate{0.0};
 #endif
 std::atomic<bool> g_synced{false};
@@ -34,7 +34,7 @@ void SetRefreshRate(double rate) {
     g_refresh_rate.store(rate, std::memory_order_relaxed);
 }
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 void SetAndroidRefreshRate(double rate) {
     g_android_refresh_rate.store(rate, std::memory_order_relaxed);
 }
@@ -52,7 +52,7 @@ void SetSynced(bool synced) {
 
 std::chrono::nanoseconds Period(u32 frame_rate) {
     double rate = frame_rate;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     const double refresh = RefreshRate();
 #else
     const double refresh = g_refresh_rate.load(std::memory_order_relaxed);

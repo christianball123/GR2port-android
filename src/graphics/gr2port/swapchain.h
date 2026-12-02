@@ -22,7 +22,7 @@ public:
     /// Acquires the next image, signalling acquired; false when the swapchain needs creating.
     bool Acquire(vk::Semaphore acquired, u32& index);
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     void SetFrameGeneration(bool wanted) {
         frame_generation_wanted = wanted;
     }
@@ -66,7 +66,7 @@ private:
     vk::Result Acquire(vk::Semaphore acquired, u32& index, u64 timeout);
 
     Device& d;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     bool surface_lost = false;
     bool frame_generation_wanted = false;
     bool frame_generation_ready = false;

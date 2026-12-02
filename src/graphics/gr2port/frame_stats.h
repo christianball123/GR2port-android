@@ -12,7 +12,7 @@ struct Values {
     bool drawing = false;
     /// Game frames per second, as the game's own threads finish them.
     double game_fps = 0.0;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     double presented_fps = 0.0;
     double generated_fps = 0.0;
     bool frame_generation_requested = false;
@@ -35,7 +35,7 @@ Values Get();
 /// frame rate and the values published last.
 void Draw(float presented_fps);
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 void SetCounter(bool enabled);
 void DrawCounter();
 #endif

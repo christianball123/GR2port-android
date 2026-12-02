@@ -237,7 +237,7 @@ void L::Draw() {
         End();
     }
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (!show_simple_fps) {
         Gr2Port::FrameStats::DrawCounter();
     }

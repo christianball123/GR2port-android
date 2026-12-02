@@ -321,8 +321,18 @@ constexpr int DisplayPageBottom = 722;
 
 // In the order of Settings::VSync.
 constexpr std::array<std::string_view, 3> VSyncNames{"Off", "Double Buffered", "Triple Buffered"};
-// Indexed by Settings::Upscaler and Settings::UpscaleQuality.
+// The upscalers shown, and the Settings::Upscaler each one stands for. Linux AArch64 has the
+// mobile upscaler instead of FSR and DLSS. Indexed by Settings::UpscaleQuality below.
+#ifdef GR2_MOBILE
+constexpr std::array<std::string_view, 2> UpscalerChoices{"Off", "Snapdragon GSR 2"};
+constexpr std::array<Settings::Upscaler, 2> UpscalerValues{Settings::Upscaler::Off,
+                                                           Settings::Upscaler::Gsr2};
+#else
 constexpr std::array<std::string_view, 4> UpscalerChoices{"Off", "FSR 3.1", "FSR 4", "DLSS"};
+constexpr std::array<Settings::Upscaler, 4> UpscalerValues{
+    Settings::Upscaler::Off, Settings::Upscaler::Fsr3, Settings::Upscaler::Fsr4,
+    Settings::Upscaler::Dlss};
+#endif
 constexpr std::array<std::string_view, 5> UpscaleQualityChoices{"Native AA", "Quality", "Balanced",
                                                                 "Performance", "Ultra Performance"};
 
@@ -1041,9 +1051,9 @@ void ShowUpscaler(const Dialog& dialog, const Settings::Graphics& graphics) {
     dialog.hud_gravity_meter->setCurrentIndex(graphics.hud_gravity_meter ? 0 : 1);
     dialog.hud_health_bar->setCurrentIndex(graphics.hud_health_bar ? 0 : 1);
     dialog.hud_crosshair->setCurrentIndex(graphics.hud_crosshair ? 0 : 1);
-    const int upscaler = static_cast<int>(graphics.upscaler);
-    dialog.upscaler->setCurrentIndex(upscaler < static_cast<int>(UpscalerChoices.size()) ? upscaler
-                                                                                         : 0);
+    const auto upscaler = std::ranges::find(UpscalerValues, graphics.upscaler);
+    dialog.upscaler->setCurrentIndex(
+        upscaler != UpscalerValues.end() ? static_cast<int>(upscaler - UpscalerValues.begin()) : 0);
     dialog.upscale_quality->setCurrentIndex(static_cast<int>(graphics.upscale_quality));
     dialog.upscale_sharpening->setValue(
         static_cast<int>(graphics.upscale_sharpening / Settings::UpscaleSharpeningStep));
@@ -1079,8 +1089,8 @@ Settings::Graphics ReadGraphics(const Dialog& dialog) {
     graphics.hud_health_bar = dialog.hud_health_bar->currentIndex() != 1;
     graphics.hud_crosshair = dialog.hud_crosshair->currentIndex() != 1;
     const int upscaler = dialog.upscaler->currentIndex();
-    if (upscaler >= 0 && upscaler < static_cast<int>(UpscalerChoices.size())) {
-        graphics.upscaler = static_cast<Settings::Upscaler>(upscaler);
+    if (upscaler >= 0 && upscaler < static_cast<int>(UpscalerValues.size())) {
+        graphics.upscaler = UpscalerValues[upscaler];
     }
     const int upscale_quality = dialog.upscale_quality->currentIndex();
     if (upscale_quality >= 0 && upscale_quality < static_cast<int>(UpscaleQualityChoices.size())) {

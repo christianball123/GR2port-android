@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <atomic>
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -44,7 +44,7 @@ constexpr u64 StyleOffset = 0x5540;
 std::atomic<VAddr> g_base{0};
 std::atomic<u32> g_kept_type{0};
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 using Clock = std::chrono::steady_clock;
 std::mutex metrics_mutex;
 Metrics metrics;
@@ -1311,7 +1311,7 @@ void UpdateMissionWaypoint() {
 void PS4_SYSV_ABI OnControls(u32, const Hooks::Registers* registers, u64) {
     const u32 type = *reinterpret_cast<const u32*>(g_base + ControlType - Hooks::CodeBase);
     const u32 style = *reinterpret_cast<const u32*>(registers->rdi + StyleOffset);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (companion_active.load(std::memory_order_relaxed)) {
         UpdateMetrics(registers->rdi);
         UpdateMissionWaypoint();
@@ -1331,7 +1331,7 @@ void PS4_SYSV_ABI OnControls(u32, const Hooks::Registers* registers, u64) {
 
 } // namespace
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 Metrics ReadMetrics() {
     std::lock_guard lock(metrics_mutex);
     if (Clock::now() - sampled_at > std::chrono::seconds(2)) return {};
@@ -1512,7 +1512,7 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         LOG_ERROR(Render_Vulkan, "GR2port: the player's controls are not the expected code");
         return false;
     }
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     if (!Hooks::Hooked(
             Hooks::ObserveEntry(module_base, OpenPauseMenu, c, capacity, &OnOpenPauseMenu, 0))) {
         LOG_ERROR(Render_Vulkan, "GR2port: the native map's pause entry is not the expected code");

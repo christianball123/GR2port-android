@@ -541,7 +541,7 @@ struct Header {
     UiHeader ui;
     /// The items of each category in the frame, at most 65535.
     u16 category_items[ItemCategories];
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     u32 lower_resolution;
 #endif
 };

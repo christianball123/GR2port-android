@@ -5,7 +5,7 @@
 
 #include "common/types.h"
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 #include <optional>
 #include <vector>
 #endif
@@ -23,7 +23,7 @@ void Install();
 /// Any thread: asks for a screenshot of the next frame the renderer draws, and for its shutter.
 void Request();
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 struct Preview {
     u32 width;
     u32 height;

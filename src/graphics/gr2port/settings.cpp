@@ -75,7 +75,7 @@ constexpr std::pair<Quality, std::string_view> ShadowQualityNames[] = {
 constexpr std::pair<Upscaler, std::string_view> UpscalerNames[] = {
     {Upscaler::Off, "off"},   {Upscaler::Fsr3, "fsr3"}, {Upscaler::Fsr4, "fsr4"},
     {Upscaler::Dlss, "dlss"}, {Upscaler::Xess, "xess"},
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     {Upscaler::Gsr2, "gsr2"},
 #endif
 };
@@ -170,7 +170,7 @@ void ReadGraphics(const json& section, Graphics& graphics) {
     graphics.hud_health_bar = ReadBool(section, "hud_health_bar", graphics.hud_health_bar);
     graphics.hud_crosshair = ReadBool(section, "hud_crosshair", graphics.hud_crosshair);
     graphics.upscaler = ReadName(section, "upscaler", graphics.upscaler, UpscalerNames);
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     graphics.frame_generation = ReadBool(section, "frame_generation", graphics.frame_generation);
 #endif
     graphics.upscale_quality =
@@ -214,7 +214,7 @@ Values FromJson(const json& root) {
     }
     const auto it = root.find(Section);
     if (it == root.end() || !it->is_object()) {
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         values.display.fullscreen = true;
         const auto preset = std::ranges::find(Presets, "mobile_balanced", &Preset::key);
         if (preset != Presets.end()) {
@@ -248,7 +248,7 @@ Values FromJson(const json& root) {
     mouse.panther_camera =
         std::min<u32>(ReadU32(section, "panther_camera_sensitivity", mouse.panther_camera), 200);
     Display& display = values.display;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     display.second_screen_companion = ReadBool(section, "second_screen_companion", true);
     display.fps_counter = ReadBool(section, "fps_counter", display.fps_counter);
 #endif
@@ -292,7 +292,7 @@ json ToJson(const Values& values) {
     }
     return json{
         {"fullscreen", display.fullscreen},
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         {"second_screen_companion", display.second_screen_companion},
         {"fps_counter", display.fps_counter},
 #endif
@@ -343,7 +343,7 @@ json ToJson(const Values& values) {
         {"field_of_view", values.graphics.field_of_view},
         {"screen_shake", values.graphics.screen_shake},
         {"upscaler", NameOf(values.graphics.upscaler, UpscalerNames)},
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         {"frame_generation", values.graphics.frame_generation},
 #endif
         {"upscale_quality", NameOf(values.graphics.upscale_quality, UpscaleQualityNames)},
@@ -426,7 +426,7 @@ Graphics FromPreset(const Preset& preset) {
         .far_environment_detail = preset.far_environment_detail,
         .near_environment_detail = preset.near_environment_detail,
         .character_detail = preset.character_detail,
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         .upscaler = preset.upscaler.value_or(Upscaler::Off),
         .frame_generation = preset.frame_generation.value_or(false),
 #endif
@@ -460,7 +460,7 @@ std::string_view MatchPreset(const Game& game, const Graphics& graphics) {
         const bool same_rate = !preset.frame_rate || *preset.frame_rate == game.frame_rate;
         const bool same_sharpening =
             !preset.upscale_sharpening || *preset.upscale_sharpening == graphics.upscale_sharpening;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         if ((preset.upscaler && *preset.upscaler != graphics.upscaler) ||
             (preset.frame_generation && *preset.frame_generation != graphics.frame_generation)) {
             continue;
@@ -491,7 +491,7 @@ std::string Describe() {
     return values.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 bool EditFile(const std::filesystem::path& path, const std::function<bool(Values&)>& edit) {
     std::scoped_lock lock{g_mutex};
     std::optional<json> root = ReadConfigFile(path);

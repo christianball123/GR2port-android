@@ -4,7 +4,7 @@
 #pragma once
 
 #include <cstddef>
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 #include <string>
 #include <vector>
 #endif
@@ -23,7 +23,7 @@ namespace Gr2Port::PlayerControl {
 /// Observes the player's controls.
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 struct Metrics {
     float health = -1.0f;
     float health_max = -1.0f;

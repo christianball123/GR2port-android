@@ -642,7 +642,7 @@ bool Resize(vk::Format window_format, float hdr_white) {
     const bool hdr = hdr_white > 0.0f;
     const std::array sets{Textures::SetLayout(), g_sampler_layout, g_gain_layout};
     const vk::SpecializationInfo* specialization = nullptr;
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
     constexpr vk::Bool32 sharp_upscaling = VK_TRUE;
     constexpr vk::SpecializationMapEntry entry{0, 0, sizeof(sharp_upscaling)};
     const vk::SpecializationInfo sharp{1, &entry, sizeof(sharp_upscaling), &sharp_upscaling};
@@ -905,7 +905,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet
     }
 }
 
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
 const Image* TargetImage(const Scene::Header& header, u32 target) {
     return HasImage(header, target) ? &g_images[target] : nullptr;
 }
@@ -983,7 +983,7 @@ void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Exten
                           &push, dl);
     } else {
         SdrPresentPush push{.picture = picture};
-#ifdef __ANDROID__
+#ifdef GR2_MOBILE
         const float scale =
             std::min(static_cast<float>(extent.width) / static_cast<float>(source.width),
                      static_cast<float>(extent.height) / static_cast<float>(source.height));
