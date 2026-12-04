@@ -27,6 +27,8 @@
 #include <dlfcn.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 
 #include <QApplication>
@@ -990,8 +992,13 @@ void Companion::CreateHeader() {
     brand_layout->setContentsMargins(side, Dp(4), side, Dp(4));
     brand_layout->setAlignment(Qt::AlignVCenter);
     if (!Compact()) {
-        auto* name = Label("◇   Gravity Rush 2", 15, PAPER);
-        name->setFont(Font(15, QFont::Black, true));
+        // The full title where it fits beside the gauges, else a short one, never a cut-off one.
+        const QFont title_font = Font(15, QFont::Black, true);
+        const int room = Dp(width_dp - 2 * 16 - 312 - 8);
+        QString title = "◇  Gravity Rush 2";
+        if (QFontMetrics(title_font).horizontalAdvance(title) > room) title = "◇  GR2";
+        auto* name = Label(title, 15, PAPER);
+        name->setFont(title_font);
         name->setWordWrap(false);
         name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         brand_layout->addWidget(name, 1);
@@ -2145,6 +2152,91 @@ QScreen* LowerScreen(bool armada) {
     return best;
 }
 
+double DensityFor(QSize size) {
+    // The Thor's lower screen (1240x1080) comes out near Android's 472x411 dp there.
+    const double long_side = std::max(size.width(), size.height());
+    const double short_side = std::min(size.width(), size.height());
+    if (long_side <= 0 || short_side <= 0) return 1.0;
+    return std::clamp(std::min(long_side / 472.0, short_side / 411.0), 1.0, 4.0);
+}
+
+// Holds the companion and builds it again for the window's real size, so it always fills the
+// lower screen, whatever size the compositor gives it.
+class Host : public QWidget {
+public:
+    Host(std::string socket_path_, std::optional<double> fixed_density_)
+        : socket_path{std::move(socket_path_)}, fixed_density{fixed_density_} {
+        setWindowTitle("Gravity Rush 2 Companion");
+        Paint(this, "host", QString("background:%1;").arg(Color(INK)));
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(0);
+        rebuild.setSingleShot(true);
+        QObject::connect(&rebuild, &QTimer::timeout, this, [this] { Build(); });
+    }
+
+    void Build() {
+        const QSize area = size();
+        if (area.width() < 64 || area.height() < 64) return;
+        const double density = fixed_density.value_or(DensityFor(area));
+        if (child && built_size == area) return;
+        if (child && std::abs(density - built_density) < 0.01 &&
+            std::abs(area.width() / density - built_width_dp) < 1) {
+            built_size = area;
+            return;
+        }
+        std::fprintf(stderr, "companion: layout for %dx%d, scale %.2f\n", area.width(), area.height(),
+                     density);
+        if (child) {
+            layout()->removeWidget(child);
+            delete child;
+            child = nullptr;
+        }
+        built_size = area;
+        built_density = density;
+        built_width_dp = area.width() / density;
+        child = new Companion(socket_path, density, built_width_dp);
+        layout()->addWidget(child);
+        child->show();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QWidget::resizeEvent(event);
+        // Build once the size settles, not for every step of a resize.
+        rebuild.start(child ? 250 : 0);
+    }
+
+private:
+    std::string socket_path;
+    std::optional<double> fixed_density;
+    QTimer rebuild;
+    Companion* child = nullptr;
+    QSize built_size;
+    double built_density = 0, built_width_dp = 0;
+};
+
+// Only one companion at a time: a second one would fight the first for the lower screen.
+bool TakeInstanceLock(const std::string& socket_path) {
+    const std::string path = socket_path + ".lock";
+    const int fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (fd < 0) return true;
+    if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        ::close(fd);
+        return false;
+    }
+    return true; // Held until the process ends.
+}
+
+std::optional<QSize> SizeOverride() {
+    const char* value = std::getenv("GR2PORT_COMPANION_SIZE");
+    int width = 0, height = 0;
+    if (value && std::sscanf(value, "%dx%d", &width, &height) == 2 && width >= 200 && height >= 200) {
+        return QSize(width, height);
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 int Run(int argc, char** argv) {
@@ -2153,6 +2245,10 @@ int Run(int argc, char** argv) {
         return 2;
     }
     const std::string socket_path = argv[2];
+    if (!TakeInstanceLock(socket_path)) {
+        std::fprintf(stderr, "companion: already running; this copy closes\n");
+        return 0;
+    }
     const bool armada = ::access("/usr/bin/armada-run-bottom", X_OK) == 0 &&
                         !std::getenv("GR2PORT_COMPANION_DESKTOP");
     if (armada) {
@@ -2164,6 +2260,13 @@ int Run(int argc, char** argv) {
                      std::getenv("DISPLAY") ? std::getenv("DISPLAY") : "(none)");
         ::setenv("QT_QPA_PLATFORM", "xcb", 1);
     }
+    // The companion does its own scaling for the lower screen. Scale settings meant for the main
+    // screen or the desktop would make it too big or too small there.
+    for (const char* name : {"QT_SCALE_FACTOR", "QT_SCREEN_SCALE_FACTORS", "QT_AUTO_SCREEN_SCALE_FACTOR",
+                             "QT_FONT_DPI", "QT_SCALE_FACTOR_ROUNDING_POLICY", "QT_DEVICE_PIXEL_RATIO"}) {
+        ::unsetenv(name);
+    }
+    ::setenv("QT_ENABLE_HIGHDPI_SCALING", "0", 1);
     QApplication app(argc, argv);
     QApplication::setApplicationName("GR2port Companion");
     LoadFonts();
@@ -2175,25 +2278,28 @@ int Run(int argc, char** argv) {
         return 3;
     }
     if (!screen) screen = QGuiApplication::primaryScreen();
-    QSize size = screen->geometry().size();
-    if (windowed) size = QSize(620, 540);
-    const double long_side = std::max(size.width(), size.height());
-    const double short_side = std::min(size.width(), size.height());
-    const double density = windowed ? 1.0 : std::clamp(std::min(long_side / 472.0, short_side / 411.0), 1.0, 4.0);
-    std::fprintf(stderr, "companion: %dx%d on %s, scale %.2f\n", size.width(), size.height(),
-                 qPrintable(screen->name()), density);
+    for (QScreen* each : QGuiApplication::screens()) {
+        std::fprintf(stderr, "companion: screen %s %dx%d at %d,%d, pixel ratio %.2f\n",
+                     qPrintable(each->name()), each->geometry().width(), each->geometry().height(),
+                     each->geometry().x(), each->geometry().y(), each->devicePixelRatio());
+    }
 
-    Companion window(socket_path, density, size.width() / density);
-    window.setWindowTitle("Gravity Rush 2 Companion");
+    const auto size_override = SizeOverride();
+    Host window(socket_path, windowed ? std::optional<double>{1.0} : std::nullopt);
+    window.setWindowFlag(Qt::FramelessWindowHint, !windowed);
     window.winId();
     if (window.windowHandle()) window.windowHandle()->setScreen(screen);
     if (windowed) {
-        window.resize(size);
+        window.resize(size_override.value_or(QSize(620, 540)));
+        window.show();
+    } else if (size_override) {
+        window.setGeometry(QRect(screen->geometry().topLeft(), *size_override));
         window.show();
     } else {
         window.setGeometry(screen->geometry());
         window.showFullScreen();
     }
+    window.Build();
 
     BottomClaim claim;
     QTimer reclaim;

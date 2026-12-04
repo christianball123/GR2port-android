@@ -48,6 +48,33 @@ std::thread monitor_thread;
 std::mutex client_mutex;
 std::vector<int> client_fds;
 
+// The Android companion calls in from three threads: its UI thread, a frame worker and an asset
+// worker. Each lane here takes one of those places, so the shared data never sees more callers at
+// once than on Android, however many connections the companion opens.
+std::mutex ui_lane, frame_lane, asset_lane;
+
+std::mutex& LaneFor(Op op) {
+    switch (op) {
+    case Op::MenuArt:
+    case Op::TalismanText:
+    case Op::MissionText:
+    case Op::MapTile:
+        return asset_lane;
+    case Op::MapFrame:
+    case Op::Preview:
+        return frame_lane;
+    default:
+        return ui_lane;
+    }
+}
+
+std::int64_t NowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+}
+
+std::atomic<std::int64_t> last_connect_ms{0};
+std::atomic<std::int64_t> last_disconnect_ms{0};
+
 std::vector<std::uint8_t> Handle(Op op, const std::vector<std::uint8_t>& payload) {
     Reader in{payload};
     Writer out;
@@ -136,7 +163,9 @@ void Serve(int fd) {
         if (!ReadAll(fd, payload.data(), payload.size())) break;
         std::vector<std::uint8_t> answer;
         try {
-            answer = Handle(static_cast<Op>(header[0]), payload);
+            const auto op = static_cast<Op>(header[0]);
+            std::scoped_lock lane(LaneFor(op));
+            answer = Handle(op, payload);
         } catch (...) {
             answer.clear();
         }
@@ -150,8 +179,10 @@ void Serve(int fd) {
     ::close(fd);
     // The companion closed or crashed: the game stops preparing its map and previews.
     if (clients.fetch_sub(1) == 1) {
+        std::scoped_lock lane(ui_lane);
         Data::SetMapRequested(false);
         Data::SetActive(false);
+        last_disconnect_ms.store(NowMs());
     }
 }
 
@@ -168,6 +199,7 @@ void AcceptLoop() {
             std::scoped_lock lock(client_mutex);
             client_fds.push_back(fd);
         }
+        last_connect_ms.store(NowMs());
         std::thread(Serve, fd).detach();
     }
 }
@@ -221,42 +253,75 @@ pid_t Launch() {
     return pid;
 }
 
+void DisconnectClients() {
+    std::scoped_lock lock(client_mutex);
+    for (const int fd : client_fds) ::shutdown(fd, SHUT_RDWR);
+}
+
+// The companion counts as running while it is connected. armada-run-bottom may hand the companion
+// to the lower screen's session and return at once, so the process the game starts says nothing
+// about whether the companion still runs. The companion also refuses to start twice.
 void Monitor() {
-    pid_t helper = -1;
-    Clock::time_point started{};
-    int quick_exits = 0;
+    constexpr std::int64_t ConnectWait = 20000, RelaunchDelay = 3000;
+    constexpr int MaxLaunches = 5;
+    std::vector<pid_t> launched;
+    std::int64_t launched_at = 0;
+    int launches = 0, failed_starts = 0;
     bool was_enabled = false;
     while (running.load()) {
-        if (helper > 0) {
+        // Collect the processes this server started, and only those.
+        std::erase_if(launched, [](pid_t pid) {
             int status = 0;
-            if (::waitpid(helper, &status, WNOHANG) == helper) {
-                LOG_INFO(Frontend, "Companion: process {} ended (status {:#x})", helper, status);
-                helper = -1;
-                quick_exits = Clock::now() - started < std::chrono::seconds(10) ? quick_exits + 1 : 0;
+            const pid_t done = ::waitpid(pid, &status, WNOHANG);
+            if (done == pid) {
+                LOG_INFO(Frontend, "Companion: launcher {} ended (status {:#x})", pid, status);
             }
-        }
+            return done == pid || done < 0;
+        });
+        const std::int64_t now = NowMs();
         const bool enabled = Data::Enabled();
-        if (enabled && !was_enabled) quick_exits = 0;
+        if (enabled && !was_enabled) {
+            launches = 0;
+            failed_starts = 0;
+        }
+        if (!enabled && was_enabled) {
+            LOG_INFO(Frontend, "Companion: turned off");
+            DisconnectClients();
+            for (const pid_t pid : launched) ::kill(pid, SIGTERM);
+        }
         was_enabled = enabled;
-        if (enabled && helper < 0 && quick_exits < 3) {
-            if (quick_exits > 0) std::this_thread::sleep_for(std::chrono::seconds(2));
-            helper = Launch();
-            started = Clock::now();
-            if (helper < 0) quick_exits = 3;
-            else if (quick_exits == 2) {
-                LOG_WARNING(Frontend, "Companion: it closed twice at start; this is the last try");
+
+        const bool connected = clients.load() > 0;
+        if (launched_at != 0 && last_connect_ms.load() < launched_at && now - launched_at >= ConnectWait) {
+            // The last start never connected.
+            ++failed_starts;
+            launched_at = 0;
+            LOG_WARNING(Frontend, "Companion: no connection {} s after start (see companion.log)",
+                        ConnectWait / 1000);
+        } else if (launched_at != 0 && last_connect_ms.load() >= launched_at) {
+            launched_at = 0;
+            failed_starts = 0;
+        }
+        const bool waiting_for_start = launched_at != 0;
+        const bool settled = now - last_disconnect_ms.load() >= RelaunchDelay;
+        if (enabled && !connected && !waiting_for_start && settled && failed_starts < 2 &&
+            launches < MaxLaunches) {
+            const pid_t pid = Launch();
+            ++launches;
+            if (pid > 0) {
+                launched.push_back(pid);
+                launched_at = now;
+            } else {
+                failed_starts = 2;
             }
-        } else if (!enabled && helper > 0) {
-            ::kill(helper, SIGTERM);
+            if (launches == MaxLaunches) {
+                LOG_WARNING(Frontend, "Companion: started {} times; not starting it again", launches);
+            }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
-    if (helper > 0) {
-        ::kill(helper, SIGTERM);
-        for (int i = 0; i < 20 && ::waitpid(helper, nullptr, WNOHANG) == 0; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
-    }
+    DisconnectClients();
+    for (const pid_t pid : launched) ::kill(pid, SIGTERM);
 }
 
 } // namespace

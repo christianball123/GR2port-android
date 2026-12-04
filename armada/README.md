@@ -45,6 +45,7 @@ The game starts it through ArmadaOS's `armada-run-bottom`, which works in Game M
 | Turn off max clocks | Launch with `GR2PORT_MAX_CLOCKS=0` |
 | Ask for max clocks again | Launch with `GR2PORT_SETUP_CLOCKS=1` |
 | Remove max clocks | `sudo rm /etc/sudoers.d/gr2port-maxclock /etc/gr2port/gr2port-maxclock` |
+| Force the companion's size | Launch with `GR2PORT_COMPANION_SIZE=1240x1080` (it normally fills the lower screen by itself) |
 | Turn off the companion | Launch with `GR2PORT_COMPANION=off`, or turn off **Second Screen Companion** in the game |
 | Check FEX without the game | `./GR2port-Thor-aarch64.AppImage --fex-import-smoke` should end with `GR2_FEX_SNPRINTF_OK` |
 
